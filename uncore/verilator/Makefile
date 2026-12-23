@@ -1,8 +1,8 @@
 .PHONY: run-% project update clean
 
-EMU_OBJ_DIR    := $(CORE_OBJ_DIR)
+EMU_OBJ_DIR    := $(CORE_OBJ_DIR)$(if $(filter 1,$(AXI_STALL)),/stall)
 EMU_TOP_MODULE := simulation_top
-EMU_TOP_V      := $(EMU_OBJ_DIR)/$(EMU_TOP_MODULE).sv
+EMU_TOP_V      := $(CORE_OBJ_DIR)/$(EMU_TOP_MODULE).sv
 EMU_SRC_DIR    := $(abspath uncore/$(UNCORE))
 EMU_PREFIX     := $(UNCORE)_top
 EMU_MK         := $(EMU_OBJ_DIR)/$(EMU_PREFIX).mk
@@ -25,7 +25,7 @@ $(EMU_BIN): $(EMU_MK) $(EMU_CXXFILES)
 
 $(EMU_MK): $(EMU_TOP_V) $(EMU_CXXFILES) $(EMU_LIB_V)
 	@mkdir -p $(@D)
-	@verilator -Wno-lint --cc --exe \
+	@verilator $(if $(filter 1,$(AXI_STALL)),-DWOOP_AXI_STALL) -Wno-lint --cc --exe \
 	  --top-module $(EMU_TOP_MODULE) \
 	  -o $(notdir $(EMU_BIN)) -Mdir $(@D) \
 	  -CFLAGS "$(EMU_CFLAGS)" -LDFLAGS "$(EMU_LDFLAGS)" \
@@ -46,3 +46,22 @@ update: $(EMU_MK)
 
 clean:
 	rm -Irf $(OBJ_DIR)/$(UNCORE)
+
+axi-cache_OBJDIR := $(OBJ_DIR)/axi-cache
+.PHONY: compile-axi-cache
+compile-axi-cache: $(axi-cache_OBJDIR)/axi-cache.elf
+
+$(axi-cache_OBJDIR)/axi-cache.elf: tests/cache.S tests/cache.ld
+	@mkdir -p $(@D)
+	@$(CROSS_COMPILE)as -EL -mips32 -o $(@D)/axi-cache.o $<
+	@$(CROSS_COMPILE)ld -EL -T tests/cache.ld -o $@ $(@D)/axi-cache.o
+	@$(CROSS_COMPILE)objdump -d $@ > $(@D)/axi-cache.S
+
+.PHONY: test-axi
+test-axi: $(CORE_OBJ_DIR)/axi-test/Vaxi_test
+	@$<
+
+$(CORE_OBJ_DIR)/axi-test/Vaxi_test: tests/axi.sv tests/sram.cpp uncore/verilator/Device.v
+	@mkdir -p $(@D)
+	@verilator --binary --timing -DWOOP_AXI_STALL --top-module axi_test \
+	  -Mdir $(@D) $(abspath $^)

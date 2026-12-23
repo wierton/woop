@@ -4,7 +4,7 @@
 
 Run a MIPS binary on the Verilated core and inspect the first instruction where it diverges from the reference model. The same build supports CPU tests, privileged instruction tests and application benchmarks.
 
-[Quick start](#quick-start) · [Run tests](#run-tests) · [Debug a mismatch](#debug-a-mismatch) · [Explore the core](#explore-the-core)
+[Quick start](#quick-start) · [Memory system](#memory-system) · [Run tests](#run-tests) · [Debug a mismatch](#debug-a-mismatch) · [Explore the core](#explore-the-core)
 
 ```mermaid
 flowchart LR
@@ -54,6 +54,47 @@ grep 'HIT GOOD TRAP' output/cputests/add/npc.out
 
 The defconfig command replaces NEMU's `.config`. Skip it when reusing an existing compatible build. On a headless machine, set `export SDL_VIDEODRIVER=dummy` before running the simulator.
 
+## Memory system
+
+The [processor tops](core/top.scala) for Verilator, Loongson and ZedBoard expose the same two 32-bit AXI4 master ports. Instruction fills use `io_imem`. Data fills, stores and dirty evictions use `io_dmem`. Both ports use 3-bit IDs, with ID zero and one outstanding external transaction across the hierarchy.
+
+```mermaid
+flowchart LR
+    F[Fetch] --> I[L1 I-cache]
+    M[Load / store] --> D[L1 D-cache]
+    I --> L[Shared L2]
+    D --> L
+    L --> A[io_imem AXI4]
+    L --> B[io_dmem AXI4]
+    F -->|Uncached| A
+    M -->|Uncached| B
+```
+
+| Cache | Capacity | Geometry | Write policy |
+| --- | ---: | --- | --- |
+| L1 instruction | 16 KiB | 256 sets × 4 ways | Invalidate matching code on a store |
+| L1 data | 16 KiB | 256 sets × 4 ways | Write through to L2, allocate on store |
+| Unified L2 | 64 KiB | 1024 sets × 4 ways | Write back dirty victims |
+
+Each 16-byte line uses one four-beat AXI4 INCR burst (`AxLEN=3`, `AxSIZE=2`). Stores merge byte lanes in L2. The controller writes back a dirty victim before reusing its way. KSEG1 and uncached TLB mappings bypass allocation. Uncached DDR aliases drain matching dirty lines first. Boot ROM and device accesses use single beats.
+
+The design is blocking. It gives older data requests priority over speculative fetches. Cache maintenance conservatively clears both L1s and drains the selected L2 entry. The simulation checks AXI response errors with assertions. Hardware bus-error exceptions and coherence with external DMA are outside the current implementation.
+
+Only [the simulation harness](core/top.scala) connects the AXI4 ports to [Device.v](uncore/verilator/Device.v). The adapter handles independent address and data handshakes, bursts and backpressure. The C++ memory model still receives one aligned word access at a time. Differential testing checks the architectural store at commit, independently of when L2 writes the line back.
+
+### Exercise the memory system
+
+```sh
+./tests/check-ports.sh
+make UNCORE=verilator test-axi
+make -j4 UNCORE=verilator run-axi-cache
+make -j4 UNCORE=verilator AXI_STALL=1 run-axi-cache
+```
+
+The [port check](tests/check-ports.sh) generates and lints all three CPU tops, then compares the AXI signal declarations. The [adapter test](tests/axi.sv) sends W before AW and AW before W, then stalls B and R. The [MIPS test](tests/cache.S) forces a dirty eviction, checks all four words, mixes byte and halfword stores, crosses cached and uncached aliases and executes patched instructions.
+
+Use `AXI_STALL=1` with any Verilator workload for deterministic channel delays. The stalled simulator has a separate build directory. Check the `Cache hits` line in `npc.out` for hit, refill, writeback, bypass and store counts at the trap.
+
 ## Run tests
 
 | Workload | Command | Last verified result |
@@ -65,7 +106,7 @@ The defconfig command replaces NEMU's `.config`. Skip it when reusing an existin
 | Address translation | `make UNCORE=verilator run-tlbtest` | Passed |
 | MicroBench | `make UNCORE=verilator INPUT=TEST run-microbench` | 10/10 kernels passed |
 
-These 39 simulator runs used `nemu-mips32` at `80d32dd`, `nexus-am` at `3b7a1ff` and `mipstest` at `c49109f`. The core has no FPU, so `fputest` is outside this set.
+These 39 standard simulator runs used `nemu-mips32` at `80d32dd`, `nexus-am` at `3b7a1ff` and `mipstest` at `c49109f`. The core has no FPU, so `fputest` is outside this set.
 
 Run the whole set with one command.
 
@@ -96,7 +137,8 @@ less output/insttest/insttest.S
 
 | Artifact | Location |
 | --- | --- |
-| Generated RTL | `output/verilator/verilator_top.sv` |
+| CPU RTL with AXI4 ports | `output/verilator/verilator_top.sv` |
+| Simulation harness and CPU RTL | `output/verilator/simulation_top.sv` |
 | Simulator | `output/verilator/emulator` |
 | CPU test ELF, disassembly and log | `output/cputests/<name>/` |
 | Assembly test or application ELF, disassembly and log | `output/<name>/` |
@@ -107,7 +149,7 @@ Start with [Core](core/core.scala) for the pipeline wiring and [configs.scala](c
 
 | Area | Implementation |
 | --- | --- |
-| Fetch and instruction cache | [IFU](core/ifu.scala) · [I-cache](core/icache.scala) |
+| Fetch and memory | [IFU](core/ifu.scala) · [Cache banks](core/cache.scala) · [Hierarchy](core/hierarchy.scala) · [AXI4 master](core/axiMaster.scala) |
 | Decode, issue and register dependencies | [IDU](core/idu.scala) · [ISU](core/isu.scala) · [Register file](core/rf.scala) |
 | Execution and writeback | [EXU](core/exu.scala) · [MSU](core/msu.scala) · [Load/store](core/lsu.scala) · [Multiply/divide](core/mdu.scala) |
 | Exceptions and virtual memory | [EHU](core/ehu.scala) · [CP0](core/cp0.scala) · [TLB](core/tlb.scala) |
