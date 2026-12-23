@@ -41,7 +41,8 @@ class AXIMaster(instruction: Boolean) extends Module {
     a.qos := 0.U
     a.user := 0.U
   }
-  bus.ar.valid := state === address
+  // Present AR on the launch cycle. The address state holds it across stalls.
+  bus.ar.valid := state === address || (io.start && req.func === MX_RD)
   bus.r.ready := state === read
   bus.aw.valid := state === write && !awSent
   bus.w.valid := state === write && !wSent

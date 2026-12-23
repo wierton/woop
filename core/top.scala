@@ -96,8 +96,18 @@ class simulation_top extends Module {
     when (event) { count := count + 1.U }
     count
   }
+  def longestRun(step: Bool): UInt = {
+    val run = RegInit(0.U(32.W))
+    val peak = RegInit(0.U(32.W))
+    run := Mux(step, run + 1.U, 0.U)
+    when (run > peak) { peak := run }
+    peak
+  }
+  val peaks = Seq(e.fetchStep, e.loadStep, e.storeStep,
+    e.fetchStep && (e.loadStep || e.storeStep)).map(longestRun)
   val aw = cpu.io.dmem.aw
   when (aw.fire && aw.addr === "h10000000".U) {
+    printf("L1 consecutive one-cycle hits fetch=%d load=%d store=%d parallel=%d\n", peaks: _*)
     printf("Cache hits I=%d D=%d L2=%d refill=%d writeback=%d bypass=%d store=%d\n", counts: _*)
   }
 }

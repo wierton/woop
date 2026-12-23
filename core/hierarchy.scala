@@ -7,6 +7,7 @@ import woop.configs.conf
 
 class CacheEvents extends Bundle {
   val iHit, dHit, l2Hit, refill, writeback, bypass, store = Bool()
+  val fetchStep, loadStep, storeStep = Bool()
 }
 
 // A store becomes architecturally visible before a dirty line reaches DDR.
@@ -27,10 +28,10 @@ class MemoryHierarchy extends Module {
     val trace = Valid(new StoreTrace)
   })
   require(conf.nICacheWayBytes == 16 && conf.nDCacheWayBytes == 16)
-  val i = Module(new ICache)
-  val d = Module(new DCache)
+  val i = Module(new L1Pipeline(true))
+  val d = Module(new L1Pipeline(false))
   val l2 = Module(new L2Cache)
-  val idle :: first :: second :: spill :: spilling :: issue :: waiting :: Nil = Enum(7)
+  val idle :: lookup :: spill :: spilling :: issue :: waiting :: Nil = Enum(6)
   val state = RegInit(idle)
   val req = Reg(new MemReq)
   val isData = RegInit(false.B)
@@ -40,42 +41,24 @@ class MemoryHierarchy extends Module {
   val cached = req.is_cached
   def inDDR(addr: UInt): Bool = addr < "h08000000".U
 
-  // Buffer the delay slot and its result independently. A stalled decode
-  // stage must never block an older load or store from accessing L2.
-  val fetch = Queue(io.fetch.req, 1, flow = true)
-  val iResult = Module(new Queue(new MemResp, 1, flow = true))
-  val dResult = Module(new Queue(new MemResp, 1))
-  io.fetch.resp <> iResult.io.deq
-  io.data.resp <> dResult.io.deq
-  val wantI = fetch.valid && iResult.io.enq.ready
-  // An older data operation has priority. Never gate its ready on speculative fetch.
-  val takeD = io.data.req.valid && dResult.io.enq.ready
-  io.control.ready := state === idle && !io.data.req.valid
+  i.io.cpu <> io.fetch
+  d.io.cpu <> io.data
+  io.trace <> d.io.trace
+  val posted = RegInit(false.B)
+  val fromL2 = state === lookup && cached && l2.io.hit
+  // A posted hit writes the previous set while accepting the next request.
+  val available = state === idle || (fromL2 && posted)
+  val takeD = d.io.lower.valid
+  io.control.ready := available && !d.io.busy && !io.data.req.valid
   val control = io.control.fire
-  fetch.ready := state === idle && wantI && !takeD && !control
-  io.data.req.ready := state === idle && takeD
-  val accept = fetch.fire || io.data.req.fire
-  val incoming = Mux(takeD, io.data.req.bits, fetch.bits)
+  d.io.lower.ready := available
+  i.io.lower.ready := available && !takeD && !control
+  val accept = d.io.lower.fire || i.io.lower.fire
+  val incoming = Mux(takeD, d.io.lower.bits.req, i.io.lower.bits.req)
   val addr = Mux(control, io.control.bits.addr, incoming.addr)
-  // ROM and device accesses cannot alias a cached line. Start the AXI
-  // transaction on acceptance instead of waiting for both cache stages.
   val direct = accept && !inDDR(incoming.addr)
-  when (accept || control) {
-    req := incoming
-    req.addr := addr
-    req.is_cached := !control && incoming.is_cached && inDDR(addr)
-    isData := takeD
-    maintenance := control
-    byIndex := control && io.control.bits.op === 0.U
-    state := Mux(direct, waiting, first)
-  }
-
-  val l1Hit = Mux(isData, d.io.hit, i.io.hit)
-  val fromL1 = state === first && cached && !store && l1Hit
-  val probeL2 = state === first && !fromL1 && (maintenance || inDDR(req.addr))
-  val fromL2 = state === second && cached && l2.io.hit
-  val drop = state === second && !cached && (byIndex || l2.io.hit)
-  val evict = state === second && l2.io.dirty && (drop || (cached && !l2.io.hit))
+  val drop = state === lookup && !cached && (byIndex || l2.io.hit)
+  val evict = state === lookup && l2.io.dirty && (drop || (cached && !l2.io.hit))
   val victimAddr = RegEnable(l2.io.lineAddr, evict)
   val victimLine = RegEnable(l2.io.line, evict)
 
@@ -96,7 +79,7 @@ class MemoryHierarchy extends Module {
   io.dmem <> dMaster.io.bus
   for (m <- Seq(iMaster, dMaster)) {
     m.io.req := Mux(direct, incoming, busReq)
-    m.io.burst := cached || writeback
+    m.io.burst := !direct && (cached || writeback)
     m.io.writeLine := victimLine
   }
   val start = direct || state === issue || state === spill
@@ -109,55 +92,58 @@ class MemoryHierarchy extends Module {
   val bypass = state === waiting && done && !cached
   val source = Mux(fromL2, l2.io.line, returned)
   val updated = Mux(store, CacheLine.merge(source, req), source)
-  val line = Mux(fromL1, Mux(isData, d.io.line, i.io.line), updated)
-  val result = Mux(cached, CacheLine.word(line, req.addr), returned(31, 0))
 
-  // L1 writes go through to L2. Invalidate instruction aliases on stores.
-  // An uncached DDR access drains a matching dirty line before bypassing.
-  i.io.lookup := accept && !direct && (!takeD || incoming.func === MX_WR)
-  d.io.lookup := accept && !direct && takeD
-  l2.io.lookup := probeL2
-  for (bank <- Seq(i, d, l2)) {
-    bank.io.addr := Mux(state === idle, addr, req.addr)
-    bank.io.byIndex := false.B
-    bank.io.writeData := updated
-    bank.io.writeDirty := false.B
-    bank.io.clear := false.B
+  val complete = fromL2 || (state === waiting && done)
+  for (port <- Seq(i, d)) {
+    port.io.clear := control
+    port.io.returned.bits := Mux(cached, updated, returned)
   }
-  i.io.drop := state === first && !maintenance && store && i.io.hit
-  d.io.drop := state === first && !maintenance && !cached && d.io.hit
-  for (bank <- Seq(i, d)) {
-    bank.io.clear := control
-    val selected = RegEnable(bank.io.way, state === first)
-    bank.io.writeWay := Mux(bank.io.drop, bank.io.way, selected)
-  }
-  i.io.write := (fromL2 || refill) && !isData
-  d.io.write := (fromL2 || refill) && isData
+  i.io.returned.valid := complete && !isData
+  d.io.returned.valid := complete && isData && !posted
+  // Conservative I-side invalidation avoids adding a second tag read port.
+  i.io.snoop.valid := d.io.lower.fire && incoming.func === MX_WR && inDDR(addr)
+  i.io.snoop.bits := addr
+  d.io.snoop := 0.U.asTypeOf(d.io.snoop)
+
+  l2.io.addr := req.addr
+  l2.io.readAddr := addr
+  l2.io.lookup := (accept && !direct) || control
+  l2.io.snoop := 0.U.asTypeOf(l2.io.snoop)
+  l2.io.clear := false.B
   l2.io.byIndex := byIndex
   l2.io.drop := drop
-  l2.io.writeWay := Mux(state === second, l2.io.way, RegEnable(l2.io.way, state === second))
+  val fillWay = RegEnable(l2.io.way, state === lookup)
+  l2.io.writeWay := Mux(state === lookup, l2.io.way, fillWay)
   l2.io.write := refill || (fromL2 && store)
+  l2.io.writeData := updated
   l2.io.writeDirty := store
 
-  when (state === first) { state := Mux(probeL2, second, issue) }
-  when (state === second) { state := Mux(evict, spill, Mux(maintenance, idle, issue)) }
+  when (state === lookup) { state := Mux(evict, spill, Mux(maintenance, idle, issue)) }
   when (state === spill) { state := spilling }
   when (state === spilling && done) { state := Mux(maintenance, idle, issue) }
   when (state === issue) { state := waiting }
   when (done) { assert(!error, "AXI memory access failed") }
-  val complete = fromL1 || fromL2 || (state === waiting && done)
   when (complete) { state := idle }
-  iResult.io.enq.valid := complete && !isData
-  dResult.io.enq.valid := complete && isData
-  iResult.io.enq.bits.data := result
-  dResult.io.enq.bits.data := result
+  when (accept || control) {
+    req := incoming
+    req.addr := addr
+    req.is_cached := !control && incoming.is_cached && inDDR(addr)
+    isData := takeD
+    posted := takeD && d.io.lower.bits.posted
+    maintenance := control
+    byIndex := control && io.control.bits.op === 0.U
+    state := Mux(direct, waiting, lookup)
+  }
 
-  io.trace.valid := io.data.resp.fire && RegEnable(store && inDDR(req.addr), dResult.io.enq.fire)
-  io.trace.bits.addr := RegEnable(req.addr & "hfffffffc".U, dResult.io.enq.fire)
-  io.trace.bits.data := RegEnable(Mux(cached, result, req.data), dResult.io.enq.fire)
-  io.trace.bits.strb := RegEnable(Mux(cached, 15.U, req.strb), dResult.io.enq.fire)
-  io.events.iHit := fromL1 && !isData
-  io.events.dHit := fromL1 && isData
+  // Count a one-cycle hit only if both sides actually transferred.
+  val fetchStep = RegNext(io.fetch.req.fire, false.B) && io.fetch.resp.fire && i.io.hit
+  val dataStep = RegNext(io.data.req.fire, false.B) && io.data.resp.fire && d.io.hit
+  val wasStore = RegNext(io.data.req.bits.func === MX_WR)
+  io.events.fetchStep := fetchStep
+  io.events.loadStep := dataStep && !wasStore
+  io.events.storeStep := dataStep && wasStore
+  io.events.iHit := i.io.hit
+  io.events.dHit := d.io.hit
   io.events.l2Hit := fromL2
   io.events.refill := refill
   io.events.writeback := writeback && done

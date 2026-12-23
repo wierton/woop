@@ -87,24 +87,24 @@ class LSU extends Module with LSUConsts {
     val can_log_now = Input(Bool())
   })
 
-  io.fu_in.ready := !io.fu_in.valid || io.dmem.req.ready
-
   /* stage 2: send memory request */
   val s2_in = io.fu_in.bits
   val s2_in_op = s2_in.ops.fu_op.asTypeOf(new LSUOp)
   val s2_datas = Module(new Queue(new EHU_MSU_IO, conf.mio_cycles))
+  // Reserve a metadata slot with every accepted request.
+  io.fu_in.ready := s2_datas.io.enq.ready && io.dmem.req.ready
   s2_datas.io.enq.valid := io.dmem.req.fire
   s2_datas.io.enq.bits := s2_in
   s2_datas.io.deq.ready := io.dmem.resp.fire
-  io.working := s2_datas.io.deq.valid
-  io.dmem.req.valid := io.fu_in.valid
+  io.working := s2_datas.io.deq.valid && !(s2_datas.io.count === 1.U && io.dmem.resp.fire)
+  io.dmem.req.valid := io.fu_in.valid && s2_datas.io.enq.ready
   io.dmem.req.bits.is_cached  := s2_in.is_cached
   io.dmem.req.bits.addr  := Mux(s2_in_op.align, s2_in.ops.op1, s2_in.ops.op1 & "hfffffffc".U)
   io.dmem.req.bits.len   := s2_in_op.len
   io.dmem.req.bits.func  := s2_in_op.func
   io.dmem.req.bits.data  := s2_in_op.memReqDataOf(s2_in.ops.op1, s2_in.ops.op2)
   io.dmem.req.bits.strb  := s2_in_op.strbOf(s2_in.ops.op1)
-  io.dmem.resp.ready := Y
+  io.dmem.resp.ready := s2_datas.io.deq.valid
 
   /* stage 3: recv contents and commit */
   val s3_in = s2_datas.io.deq.bits
@@ -114,7 +114,7 @@ class LSU extends Module with LSUConsts {
     io.dmem.resp.bits.data, Mux(s3_in_op.align,
       0.U(32.W), s3_in.ops.op2))
   /* io.fu_out.bits.wb.data */
-  io.fu_out.valid := io.dmem.resp.valid
+  io.fu_out.valid := io.dmem.resp.fire
   io.fu_out.bits.v := s3_in_op.func === MX_RD || s3_in_op.asUInt === LSU_SC
   io.fu_out.bits.pc := s3_in.wb.pc
   io.fu_out.bits.id := s3_in.wb.id
