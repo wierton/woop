@@ -65,3 +65,17 @@ $(CORE_OBJ_DIR)/axi-test/Vaxi_test: tests/axi.sv tests/sram.cpp uncore/verilator
 	@mkdir -p $(@D)
 	@verilator --binary --timing -DWOOP_AXI_STALL --top-module axi_test \
 	  -Mdir $(@D) $(abspath $^)
+
+pipeline_OBJDIR := $(OBJ_DIR)/pipeline
+.PHONY: compile-pipeline test-pipeline
+compile-pipeline: $(pipeline_OBJDIR)/pipeline.elf
+
+$(pipeline_OBJDIR)/pipeline.elf: tests/pipeline.S tests/pipeline.ld
+	@mkdir -p $(@D)
+	@$(CROSS_COMPILE)as -EL -mips32 -o $(@D)/pipeline.o $<
+	@$(CROSS_COMPILE)ld -EL -T tests/pipeline.ld -o $@ $(@D)/pipeline.o
+	@$(CROSS_COMPILE)objdump -d $@ > $(@D)/pipeline.S
+
+test-pipeline: run-pipeline
+	@grep 'HIT GOOD TRAP' $(pipeline_OBJDIR)/npc.out
+	@awk -F '[= ]+' '/^L1 consecutive/ { print; ok = ($$6 >= 16 && $$8 >= 16 && $$10 >= 16 && $$12 >= 16) } END { exit !ok }' $(pipeline_OBJDIR)/npc.out

@@ -72,13 +72,15 @@ flowchart LR
 
 | Cache | Capacity | Geometry | Write policy |
 | --- | ---: | --- | --- |
-| L1 instruction | 16 KiB | 256 sets × 4 ways | Invalidate matching code on a store |
+| L1 instruction | 16 KiB | 256 sets × 4 ways | Invalidate the indexed set on a DDR store |
 | L1 data | 16 KiB | 256 sets × 4 ways | Write through to L2, allocate on store |
 | Unified L2 | 64 KiB | 1024 sets × 4 ways | Write back dirty victims |
 
 Each 16-byte line uses one four-beat AXI4 INCR burst (`AxLEN=3`, `AxSIZE=2`). Stores merge byte lanes in L2. The controller writes back a dirty victim before reusing its way. KSEG1 and uncached TLB mappings bypass allocation. Uncached DDR aliases drain matching dirty lines first. Boot ROM and device accesses use single beats.
 
-The design is blocking. It gives older data requests priority over speculative fetches. Cache maintenance conservatively clears both L1s and drains the selected L2 entry. The simulation checks AXI response errors with assertions. Hardware bus-error exceptions and coherence with external DMA are outside the current implementation.
+The [L1 pipelines](core/l1.scala) perform synchronous RAM reads in S0 and compare tags in S1. A hit can return in the same cycle that the port accepts its next request. Fetch and LSU traffic can each sustain one hit per cycle. The LSU keeps writeback metadata in request order. A forwarding path handles back-to-back stores and loads to the same line.
+
+A miss stalls its own port while the other L1 can continue serving read hits. L2 accepts consecutive write-through stores on hits and gives data requests priority over fetch misses. Store hits can retire once L2 accepts them. An L2 miss still blocks subsequent L2 requests until its refill completes. Cache maintenance conservatively clears both L1s and drains the selected L2 entry. The simulation checks AXI response errors with assertions. Hardware bus-error exceptions and coherence with external DMA are outside the current implementation.
 
 Only [the simulation harness](core/top.scala) connects the AXI4 ports to [Device.v](uncore/verilator/Device.v). The adapter handles independent address and data handshakes, bursts and backpressure. The C++ memory model still receives one aligned word access at a time. Differential testing checks the architectural store at commit, independently of when L2 writes the line back.
 
@@ -87,11 +89,14 @@ Only [the simulation harness](core/top.scala) connects the AXI4 ports to [Device
 ```sh
 ./tests/check-ports.sh
 make UNCORE=verilator test-axi
+make -j4 UNCORE=verilator test-pipeline
 make -j4 UNCORE=verilator run-axi-cache
 make -j4 UNCORE=verilator AXI_STALL=1 run-axi-cache
 ```
 
 The [port check](tests/check-ports.sh) generates and lints all three CPU tops, then compares the AXI signal declarations. The [adapter test](tests/axi.sv) sends W before AW and AW before W, then stalls B and R. The [MIPS test](tests/cache.S) forces a dirty eviction, checks all four words, mixes byte and halfword stores, crosses cached and uncached aliases and executes patched instructions.
+
+The [pipeline test](tests/pipeline.S) warms the caches, streams stores and loads, and checks a partial store followed by a load from the same word. It requires at least 16 consecutive one-cycle hits in each category (fetch, load, store and simultaneous instruction/data access). Each sample requires an accepted request in the previous cycle and a completed hit on the current cycle. The simulator reports the longest runs in `npc.out`.
 
 Use `AXI_STALL=1` with any Verilator workload for deterministic channel delays. The stalled simulator has a separate build directory. Check the `Cache hits` line in `npc.out` for hit, refill, writeback, bypass and store counts at the trap.
 
