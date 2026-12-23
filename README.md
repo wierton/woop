@@ -1,130 +1,127 @@
-# Wierton's OoO Processor 🚀
+# woop
 
-This document provides instructions for setting up the environment, building, and running tests for Wierton's Out-of-Order (OoO) Processor.
+**A MIPS32 processor written in Chisel, with instruction-by-instruction differential testing against NEMU.**
 
-## <ins>Prerequisites</ins>
+Run a MIPS binary on the Verilated core and inspect the first instruction where it diverges from the reference model. The same build supports CPU tests, privileged instruction tests and application benchmarks.
 
-Ensure you have the following software installed on your system:
+[Quick start](#quick-start) · [Run tests](#run-tests) · [Debug a mismatch](#debug-a-mismatch) · [Explore the core](#explore-the-core)
 
-  * **Java 17**: Verify your installation using `javac -version`.
-    ```bash
-    # Example Java environment configuration (optional, if not already set)
-    export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
-    export PATH=$JAVA_HOME/bin:$PATH
-    ```
-  * **sbt** 2.1.4 is pinned in `project/build.properties`. The build uses Scala 2.13.18 and Chisel 7.17.0. Chisel resolves its matching FIRRTL compiler (`firtool`) on first use.
-  * **GNU Make**: A standard build automation tool.
-  * **Verilator**: The default uncore simulator.
-  * **MIPS Cross-Compiler Toolchain**: Needed for compiling workloads.
-    ```bash
-    sudo apt update
-    sudo apt install gcc-mips-linux-gnu
-    ```
-
------
-
-## <ins>Building the Processor</ins>
-
-To build the Wierton's OoO Processor, navigate to the root directory of this project and run:
-
-```bash
-make
+```mermaid
+flowchart LR
+    A[Chisel] --> B[SystemVerilog] --> C[Verilator]
+    D[MIPS ELF] --> C
+    D --> E[NEMU]
+    C -->|Commit state| F[DiffTop]
+    E -->|Reference state| F
+    F --> G[Good trap or first mismatch]
 ```
 
------
+## Quick start
 
-## <ins>Running CPU Tests (`cputests`)</ins>
+Already have the sibling repositories and a built `nemu.so`? Run these commands **from the woop directory**. The Makefiles locate the other repositories relative to `$PWD`.
 
-This section outlines the steps to execute the `cputests` suite.
+```sh
+make -j4 UNCORE=verilator run-add
+grep 'HIT GOOD TRAP' output/cputests/add/npc.out
+```
 
-### 1\. Fetch CPU Test Workloads
+The first command generates RTL, builds the simulator, compiles the test and runs it. The second checks the simulator's verdict.
 
-The test workloads are sourced from the `nexus-am` repository.
+### Set up a new workspace
 
-```bash
-# Navigate to the parent directory of this project
-cd ..
-# Clone the nexus-am repository (if you haven't already)
+Use Linux on x86-64 with JDK 17, an sbt launcher, GNU Make, GCC/G++, Verilator and the `mips-linux-gnu-` cross toolchain. The native build also needs Flex, Bison, ncurses, Readline, SDL 1.2 development files and the Perl implementation of `rename`.
+
+The build pins [sbt 2.1.4](project/build.properties), [Scala 2.13.18 and Chisel 7.17.0](build.sbt). The first build downloads JVM dependencies and the matching `firtool`. The simulation results below used Verilator 5.032.
+
+Clone the four repositories into one directory. woop uses `nexus-am` for applications and CPU tests, `mipstest` for assembly tests and `nemu-mips32` for the reference model.
+
+```sh
+git clone git@github.com:wierton/woop.git
+git clone git@github.com:nju-mips/nemu-mips32.git
 git clone git@github.com:nju-mips/nexus-am.git
-# Return to this project's directory
-cd wierton-ooo-processor # Or your project's directory name
-```
+git clone git@github.com:nju-mips/mipstest.git
 
-*(Assuming `wierton-ooo-processor` is the name of the current project directory. Please adjust if your project directory has a different name.)*
-
-### 2\. Build the Reference Implementation (NEMU)
-
-A golden reference model (NEMU) is used for comparison.
-
-```bash
-# Navigate to the parent directory of this project
-cd ..
-
-# Clone the NEMU MIPS32 repository (master branch, if you haven't already)
-git clone git@github.com:nju-mips/nemu-mips32.git -b master
 cd nemu-mips32
+make -C kconfig conf
+make interrupt_jit_defconfig
+make -j4
+test -f build/nemu.so
 
-# Configure NEMU for woopdiff
-make woopdiff_defconfig
-
-# Compile NEMU (use -j followed by the number of CPU cores for faster compilation)
-make -j$(nproc) # Or make -j4
-
-# Return to this project's directory
-cd ../wierton-ooo-processor # Or your project's directory name
+cd ../woop
+make -j4 UNCORE=verilator run-add
+grep 'HIT GOOD TRAP' output/cputests/add/npc.out
 ```
 
-### 3\. Execute the Test Suite
+The defconfig command replaces NEMU's `.config`. Skip it when reusing an existing compatible build. On a headless machine, set `export SDL_VIDEODRIVER=dummy` before running the simulator.
 
-Run the `cputests` using the provided Makefile target.
+## Run tests
 
-```bash
-make run-cputests
+| Workload | Command | Last verified result |
+| --- | --- | --- |
+| C programs | `make -j4 UNCORE=verilator run-cputests` | 34/34 passed |
+| Integer instructions | `make UNCORE=verilator run-insttest` | Passed |
+| Exceptions | `make UNCORE=verilator run-extest` | Passed |
+| Interrupts | `make UNCORE=verilator run-intrtest` | Passed |
+| Address translation | `make UNCORE=verilator run-tlbtest` | Passed |
+| MicroBench | `make UNCORE=verilator INPUT=TEST run-microbench` | 10/10 kernels passed |
+
+These 39 simulator runs used `nemu-mips32` at `80d32dd`, `nexus-am` at `3b7a1ff` and `mipstest` at `c49109f`. The core has no FPU, so `fputest` is outside this set.
+
+Run the whole set with one command.
+
+```sh
+make -j4 UNCORE=verilator INPUT=TEST run-cputests \
+  run-insttest run-extest run-intrtest run-tlbtest run-microbench
 ```
 
------
+**Choosing a backend.** `UNCORE=verilator` runs the RTL and checks it against NEMU. `UNCORE=nemu` runs the workload on the reference model alone. Set the backend explicitly when your shell already exports `UNCORE`.
 
-## <ins>Running Benchmarks (`microbench` / `dhrystone`)</ins>
+**Choosing a workload.** Use `run-div` to isolate a CPU test or `compile-insttest` to build an image without starting the simulator. Dhrystone is available as `run-dhrystone`. MicroBench defaults to `TEST` on Verilator and `REF` on NEMU. Each input size has its own build directory. Use the same input when comparing backends.
 
-Follow these steps to run the `microbench` and `dhrystone` benchmarks.
-
-### 1\. Build Reference Implementation with SDL Support (NEMU)
-
-This step is similar to the `cputests` setup but configures NEMU with AM's IOE support (which might require SDL).
-
-```bash
-# Navigate to the parent directory of this project
-cd ..
-
-# Clone the NEMU MIPS32 repository (master branch, if you haven't already)
-# If you cloned it in the previous section, you might only need to reconfigure and rebuild.
-# Ensure you are in the nemu-mips32 directory.
-# If not already cloned:
-git clone git@github.com:nju-mips/nemu-mips32.git -b master
-cd nemu-mips32 # If not already in this directory
-
-# Configure NEMU for noop (includes AM's IOE support)
-make noop_defconfig
-
-# Compile NEMU
-make -j$(nproc) # Or make -j4
-
-# Return to this project's directory
-cd ../wierton-ooo-processor # Or your project's directory name
+```sh
+make UNCORE=verilator INPUT=TEST run-microbench
+make UNCORE=nemu      INPUT=TEST run-microbench
 ```
 
-### 2\. Execute Microbench
+## Debug a mismatch
 
-Run the `microbench` suite using its Makefile target.
+[DiffTop](uncore/verilator/diff_top.cpp) advances NEMU on each valid RTL commit. It compares the PC, instruction word and general-purpose registers, and checks recorded stores. It synchronizes the CP0 Count value on reads and skips the state comparison for `syscall` and `eret`.
 
-```bash
-make run-microbench
+If a test aborts, start with the final lines of its `npc.out`. They contain the reference state and the first differing value. Use the reported PC to find the instruction in the disassembly.
+
+```sh
+tail -40 output/insttest/npc.out
+less output/insttest/insttest.S
 ```
 
-### 3\. Execute Dhrystone
+| Artifact | Location |
+| --- | --- |
+| Generated RTL | `output/verilator/verilator_top.sv` |
+| Simulator | `output/verilator/emulator` |
+| CPU test ELF, disassembly and log | `output/cputests/<name>/` |
+| Assembly test or application ELF, disassembly and log | `output/<name>/` |
 
-Run the `dhrystone` benchmark using its Makefile target.
+## Explore the core
 
-```bash
-make run-dhrystone
+Start with [Core](core/core.scala) for the pipeline wiring and [configs.scala](core/configs.scala) for the reset vector, cache geometry and execution latencies.
+
+| Area | Implementation |
+| --- | --- |
+| Fetch and instruction cache | [IFU](core/ifu.scala) · [I-cache](core/icache.scala) |
+| Decode, issue and register dependencies | [IDU](core/idu.scala) · [ISU](core/isu.scala) · [Register file](core/rf.scala) |
+| Execution and writeback | [EXU](core/exu.scala) · [MSU](core/msu.scala) · [Load/store](core/lsu.scala) · [Multiply/divide](core/mdu.scala) |
+| Exceptions and virtual memory | [EHU](core/ehu.scala) · [CP0](core/cp0.scala) · [TLB](core/tlb.scala) |
+
+[The top-level wrappers](core/top.scala) support Verilator, Loongson and ZedBoard. Generate SystemVerilog for a single target without building a simulator or running Vivado.
+
+```sh
+make UNCORE=verilator output/verilator/verilator_top.sv
+make UNCORE=loongson output/loongson/loongson_top.sv
+make UNCORE=zedboard output/zedboard/zedboard_top.sv
 ```
+
+RTL generation has been checked for all three targets. The regression results above cover Verilator simulation only. FPGA synthesis and board operation remain unverified.
+
+## License
+
+See [LICENSE](LICENSE) for the Sodor license terms.
