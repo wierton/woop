@@ -25,6 +25,7 @@ class TLBEntry extends Bundle {
 }
 
 class MMURes extends Bundle {
+  val cached = Bool()
   val ex = new CP0Exception
   val paddr = UInt(conf.xprlen.W)
 }
@@ -71,6 +72,7 @@ class TLB extends Module {
       res.ex.et := ET_None
       res.ex.code := excode
     }
+    res.cached := phyn.c =/= 2.U
     res.ex.asid := tlb_port.asid
     res.ex.addr := vaddr
     res
@@ -102,7 +104,6 @@ class TLB extends Module {
     Mux(miss, miss_res, hit_res)
   }
 
-  def is_cached(vaddr:UInt) = vaddr(31, 29) =/= "b101".U
   def ioremap(addr:UInt) = Cat("b000".U, addr(28, 0))
   def vaddr2paddr(name:String, vaddr:UInt, rwbit:UInt) = {
     val mmu_res = tlb_translate(name, vaddr, rwbit)
@@ -125,6 +126,7 @@ class TLB extends Module {
     res.ex.asid := mmu_res.ex.asid
     res.ex.addr := vaddr
     res.paddr := paddr
+    res.cached := vid === 4.U || ((vid === 6.U || (!vid(2) && !io.status.ERL)) && mmu_res.cached)
 
     if (conf.log_TLB) {
       when (io.can_log_now) {
@@ -160,7 +162,7 @@ class TLB extends Module {
     rio.req.ready := rio.resp.ready || !tlbreq_valid
     rio.resp.valid := tlbreq_valid
     rio.resp.bits.paddr := tlbreq_res.paddr
-    rio.resp.bits.is_cached := is_cached(tlbreq_in.vaddr)
+    rio.resp.bits.is_cached := tlbreq_res.cached
     rio.resp.bits.ex := Mux(addr_has_ex, addr_ex, tlbreq_res.ex)
 
     when (flush || (!rio.req.fire && rio.resp.fire)) {

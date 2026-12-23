@@ -6,100 +6,6 @@ import chisel3.util._
 import woop.consts._
 import woop.configs._
 import woop.utils._
-import scala.reflect.runtime.{universe => ru}
-
-
-/* without cache */
-class IMemPipe[T<:Data:ru.TypeTag](gen:T, entries:Int) extends Module {
-  val io = IO(new Bundle {
-    val enq = Flipped(DecoupledIO(gen))
-    val deq = DecoupledIO(ValidIO(gen))
-    val br_flush = Flipped(ValidIO(new FlushIO))
-    val ex_flush = Flipped(ValidIO(new FlushIO))
-    val can_log_now = Input(Bool())
-  })
-
-  val head = RegInit(0.U(log2Ceil(entries).W))
-  val tail = RegInit(0.U(log2Ceil(entries).W))
-  val is_full = RegInit(N)
-  val is_empty = RegInit(Y)
-  val queue = Mem(entries, ValidIO(gen))
-  def next(v:UInt) = Mux(v + 1.U === entries.U, 0.U, v + 1.U)
-  val next_head = next(head)
-  val next_tail = next(tail)
-  val clear_all = io.ex_flush.valid || io.deq.fire
-
-  when (reset.asBool) {
-    for (i <- 0 until entries) {
-      queue(i) := 0.U.asTypeOf(queue(i))
-    }
-  }
-
-  io.enq.ready := !is_full || io.deq.ready
-  io.deq.valid := !is_empty
-  io.deq.bits := queue(tail)
-
-  // ?enq ?br  ex ?deq:
-  // ?enq  br !ex  deq:
-  //   clear all
-  // ?enq  br !ex !deq:
-  //   keep tail, set head to next_tail
-  //  enq !br !ex  deq:
-
-  when (io.ex_flush.valid || (io.br_flush.valid && io.deq.fire)) {
-    head := 0.U
-    tail := 0.U
-    is_full := N
-    is_empty := Y
-    for (i <- 0 until entries) { queue(i).valid := N }
-  } .elsewhen(io.br_flush.valid && !io.deq.fire) {
-    for (i <- 0 until entries) {
-      when (i.U =/= tail) { queue(i).valid := N }
-    }
-    head := next_tail
-    is_full := N
-    is_empty := N
-  } .otherwise {
-    when (io.enq.fire) {
-      val q_head = queue(head)
-      q_head.valid := Y
-      q_head.bits := io.enq.bits
-      head := next_head
-      is_empty := N
-      when (next_head === tail && !io.deq.fire) {
-        is_full := Y
-      }
-    }
-
-    when (io.deq.fire) {
-      tail := next_tail
-      when (!(is_full && io.enq.fire)) { is_full := N }
-      when (next_tail === head && !io.enq.fire) {
-        is_empty := Y
-      }
-    }
-  }
-
-  if (conf.log_IMemPipe) {
-    when (io.can_log_now) { dump() }
-  }
-
-  def dump():Unit = {
-    printv(this, "IFUPD")
-    printv("IFUPD.io", Array[(String,Data)](
-      ("br_flush", io.br_flush),
-      ("ex_flush", io.ex_flush),
-      ("enq", io.enq),
-      ("deq", io.deq)))
-    printv.memdump(queue, "IFUPD.queue")
-  }
-  assert (!is_full || !is_empty)
-}
-
-class IMemPipeData extends Bundle {
-  val ex = new CP0Exception
-  val pc = UInt(conf.xprlen.W)
-}
 
 class IFU extends Module {
   val io = IO(new Bundle {
@@ -131,37 +37,45 @@ class IFU extends Module {
   io.iaddr.req.bits.len := ML_4
   io.iaddr.req.bits.is_aligned  := Y
   io.iaddr.req.bits.vaddr := pc
-  io.iaddr.resp.ready := io.imem.req.ready
+  val translatedPC = RegEnable(pc, 0.U(32.W), io.iaddr.req.fire)
+  val pending = RegInit(false.B)
+  val discard = RegInit(false.B)
+  val fetchPC = Reg(UInt(32.W))
+  val exception = Reg(new CP0Exception)
+  val fault = exception.et =/= ET_None
+  val translationFault = io.iaddr.resp.bits.ex.et =/= ET_None
 
-  /* stage 2: blocking */
-  val s1_in = WireInit(0.U.asTypeOf(new IMemPipeData))
-  s1_in.pc := RegEnable(pc, 0.U.asTypeOf(pc), io.iaddr.req.fire)
-  s1_in.ex := io.iaddr.resp.bits.ex
-
-  val s1_datas = Module(new IMemPipe(new IMemPipeData, conf.icache_stages))
-  val s1_out = s1_datas.io.deq.bits
-  val s1_ex_in = io.iaddr.resp.valid && s1_in.ex.et =/= ET_None
-  val s1_out_has_ex = s1_out.bits.ex.et =/= ET_None
-  s1_datas.io.enq.valid := io.imem.req.fire || s1_ex_in
-  s1_datas.io.enq.bits := s1_in
-  s1_datas.io.deq.ready := io.imem.resp.fire || s1_out_has_ex
-  s1_datas.io.br_flush <> io.br_flush
-  s1_datas.io.ex_flush <> io.ex_flush
-  s1_datas.io.can_log_now := io.can_log_now
-  io.imem.req.valid := io.iaddr.resp.valid && !io.ex_flush.valid && s1_in.ex.et === ET_None
+  // Keep exactly one instruction in flight, including a taken branch's
+  // delay slot. Redirects flush the following translation in the TLB.
+  io.iaddr.resp.ready := !pending && !io.ex_flush.valid &&
+    (translationFault || io.imem.req.ready)
+  io.imem.req.valid := !pending && io.iaddr.resp.valid &&
+    !io.ex_flush.valid && !translationFault
   io.imem.req.bits.is_cached := io.iaddr.resp.bits.is_cached
-  io.imem.req.bits.addr  := io.iaddr.resp.bits.paddr
-  io.imem.req.bits.len   := (conf.xprlen / 8 - 1).U
-  io.imem.req.bits.func  := MX_RD
-  io.imem.req.bits.strb  := "b1111".U
-  io.imem.req.bits.data  := 0.U
-  io.imem.resp.ready := io.fu_out.ready
+  io.imem.req.bits.addr := io.iaddr.resp.bits.paddr
+  io.imem.req.bits.len := ML_4
+  io.imem.req.bits.func := MX_RD
+  io.imem.req.bits.strb := "b1111".U
+  io.imem.req.bits.data := 0.U
 
-  /* stage 3: blocking */
-  io.fu_out.valid := (io.imem.resp.valid || s1_out_has_ex) && s1_out.valid && !io.ex_flush.valid
-  io.fu_out.bits.pc := s1_out.bits.pc
-  io.fu_out.bits.instr := Mux(s1_out_has_ex, 0.U, io.imem.resp.bits.data)
-  io.fu_out.bits.ex := s1_out.bits.ex
+  when (io.iaddr.resp.fire) {
+    pending := true.B
+    fetchPC := translatedPC
+    exception := io.iaddr.resp.bits.ex
+  }
+  // AXI cannot cancel an accepted read. Drain it after an exception
+  // without presenting its response to the redirected instruction stream.
+  val killed = discard || io.ex_flush.valid
+  io.imem.resp.ready := pending && !fault && (io.fu_out.ready || killed)
+  io.fu_out.valid := pending && !killed && (fault || io.imem.resp.valid)
+  io.fu_out.bits.pc := fetchPC
+  io.fu_out.bits.instr := Mux(fault, 0.U, io.imem.resp.bits.data)
+  io.fu_out.bits.ex := exception
+  when (pending && io.ex_flush.valid) { discard := true.B }
+  when (io.imem.resp.fire || (pending && fault && (io.fu_out.ready || killed))) {
+    pending := false.B
+    discard := false.B
+  }
 
   if (conf.log_IFU) {
     when (io.can_log_now) { dump() }
@@ -169,8 +83,6 @@ class IFU extends Module {
 
   def dump():Unit = {
     printv(this, "IFU")
-    printv(s1_datas.io.enq, "IFU.s1.enq")
-    printv(s1_datas.io.deq, "IFU.s1.deq")
     printv(io.imem, "IFU.imem")
     printv(io.iaddr, "IFU.iaddr")
     printv(io.fu_out, "IFU.fu_out")

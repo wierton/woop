@@ -66,10 +66,6 @@ class DiffTop {
   static constexpr uint32_t ddr_size = 128 * 1024 * 1024;
   uint8_t ddr[ddr_size];
 
-  /* record last memory store */
-  bool last_instr_is_store = false;
-  uint32_t ls_addr, ls_data;
-
   void check_states();
   uint32_t get_dut_gpr(uint32_t r);
   void single_cycle();

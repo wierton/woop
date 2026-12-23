@@ -39,7 +39,6 @@ class AXI4ChannelAR extends AXI4ChannelA
 
 class AXI4ChannelW(data_width: Int) extends HandShakeIO
 {
-  val id = Output(UInt(conf.axi_id_width.W))
   val data = Output(UInt(data_width.W))
   val strb = Output(UInt((data_width / 8).W))
   val last = Output(Bool())

@@ -7,55 +7,6 @@ import woop.configs._
 import woop.utils._
 import woop.consts._
 
-class SimDev extends ExtModule {
-  val io = FlatIO(new Bundle {
-    val clock = Input(Clock())
-    val reset = Input(Bool())
-    val in = Flipped(new MemIO)
-  })
-}
-
-class DeviceAccessor extends Module {
-  val io = IO(new Bundle {
-    val clock = Input(Clock())
-    val reset = Input(Bool())
-    val in = Flipped(new MemIO)
-    val can_log_now = Input(Bool())
-  })
-
-  val dev = Module(new SimDev)
-  dev.io.clock := io.clock
-  dev.io.reset := io.reset
-
-  // Match the seed and bit order of the original LFSR16.
-  val lfsr = Reverse(random.FibonacciLFSR.maxPeriod(
-    16, io.in.asUInt.xorR, seed = Some(BigInt(1) << 15)))
-  val delay = RegInit(0.U(4.W))
-  if (conf.random_delay) {
-    io.in.req <> dev.io.in.req
-    when (io.in.req.fire) { delay := lfsr }
-    .otherwise {
-      delay := Mux(delay === 0.U, 0.U, delay - 1.U)
-    }
-
-    val timeout = delay === 0.U
-    dev.io.in.resp.ready := io.in.resp.ready && timeout
-    io.in.resp.valid := dev.io.in.resp.valid && timeout
-    io.in.resp.bits := dev.io.in.resp.bits
-  } else {
-    io.in <> dev.io.in
-  }
-
-  if (conf.log_DeviceAccessor) {
-    when (io.can_log_now) { dump() }
-  }
-
-  def dump():Unit = {
-    printv(this, "DEV")
-    printv(io.in, "DEV.in")
-  }
-}
-
 class Divider extends Module {
   val io = IO(Flipped(new DividerIO))
   val dividend = io.data_dividend_tdata.asSInt
@@ -83,126 +34,87 @@ class Multiplier extends Module {
   io.data_dout := pipe.bits
 }
 
-class verilator_top extends Module {
-  val io = IO(new Bundle {
-    val commit = new CommitIO
-    val can_log_now = Input(Bool())
-  })
-
-  val core = Module(new Core)
-  val dev = Module(new SimDev)
-  val crossbar = Module(new CrossbarNx1(2))
-  val icache = Module(new SimICache)
-  val divider = Module(new Divider)
-  val multiplier = Module(new Multiplier)
-  // val icache = Module(new IMemCistern(conf.icache_stages))
-
-  // dev.io.can_log_now := io.can_log_now
-  core.io.can_log_now := io.can_log_now
-  crossbar.io.can_log_now := io.can_log_now
-  icache.io.can_log_now := io.can_log_now
-
-  dev.io.clock := clock
-  dev.io.reset := reset
-
-  icache.io.br_flush := core.io.br_flush
-  icache.io.ex_flush := core.io.ex_flush
-
-  divider.io <> core.io.divider
-  multiplier.io <> core.io.multiplier
-
-  icache.io.in <> core.io.imem
-
-  icache.io.out <> crossbar.io.in(0)
-  core.io.dmem  <> crossbar.io.in(1)
-
-  icache.io.control <> core.io.icache_control
-
-  crossbar.io.out <> dev.io.in
-
-  core.io.commit <> io.commit
-
-  if (conf.log_Top) {
-    when (io.can_log_now) { dump() }
-  }
-
-  def dump():Unit = {
-    printf("------------\n")
-  }
-}
-
-class AXI4_EMU_TOP extends Module {
-  val io = IO(new Bundle {
-    val commit = new CommitIO
-  })
-
-  val core = Module(new Core)
-  val imux = Module(new MemMux("imux"))
-  val dmux = Module(new MemMux("dmux"))
-  val dev = Module(new SimDev)
-  val crossbar = Module(new CrossbarNx1(4))
-  val icache = Module(new ICache)
-  val i2sram = Module(new AXI42SRAM)
-  val dcache = Module(new DCache)
-  val d2sram = Module(new AXI42SRAM)
-
-  dev.io.clock := clock
-  dev.io.reset := reset
-
-  imux.io.in <> core.io.imem
-  dmux.io.in <> core.io.dmem
-  imux.io.cached <> icache.io.in
-  icache.io.out <> i2sram.io.in
-  dmux.io.cached <> dcache.io.in
-  dcache.io.out <> d2sram.io.in
-
-  icache.io.br_flush := core.io.br_flush
-  icache.io.ex_flush := core.io.ex_flush
-  dcache.io.flush := core.io.br_flush
-
-  i2sram.io.out    <> crossbar.io.in(0)
-  imux.io.uncached <> crossbar.io.in(1)
-  d2sram.io.out    <> crossbar.io.in(2)
-  dmux.io.uncached <> crossbar.io.in(3)
-
-  crossbar.io.out <> dev.io.in
-
-  core.io.commit <> io.commit
-}
-
+// Both FPGA projects consume the same two AXI4 interfaces.
 class loongson_top extends Module {
   val io = IO(new Bundle {
-    val imem = new AXI4IO(conf.xprlen)
-    val dmem = new AXI4IO(conf.xprlen)
+    val imem = new AXI4IO(32)
+    val dmem = new AXI4IO(32)
     val divider = new DividerIO
     val multiplier = new MultiplierIO
     val commit = new CommitIO
   })
 
   val core = Module(new Core)
-  val imem2axi = Module(new MemIO2AXI(conf.xprlen))
-  val dmem2axi = Module(new MemIO2AXI(conf.xprlen))
-  val icache = Module(new SimICache)
-
-  core.io.can_log_now := N
-  icache.io.can_log_now := N
-
-  core.io.imem <> icache.io.in
-  icache.io.out <> imem2axi.io.in
-  core.io.dmem <> dmem2axi.io.in
+  val memory = Module(new MemoryHierarchy)
+  core.io.can_log_now := false.B
+  memory.io.fetch <> core.io.imem
+  memory.io.data <> core.io.dmem
+  memory.io.control <> core.io.cacheControl
+  io.imem <> memory.io.imem
+  io.dmem <> memory.io.dmem
   core.io.divider <> io.divider
   core.io.multiplier <> io.multiplier
-  imem2axi.io.out <> io.imem
-  dmem2axi.io.out <> io.dmem
-
-  icache.io.control <> core.io.icache_control
-  icache.io.ex_flush := core.io.ex_flush
-  icache.io.br_flush := core.io.br_flush
-
   io.commit <> core.io.commit
 }
 
-class zedboard_top extends loongson_top {
+class zedboard_top extends loongson_top
+
+class verilator_top extends Module {
+  val io = IO(new Bundle {
+    val imem = new AXI4IO(32)
+    val dmem = new AXI4IO(32)
+    val commit = new CommitIO
+    val can_log_now = Input(Bool())
+    val trace = Valid(new StoreTrace)
+    val events = Output(new CacheEvents)
+  })
+  val core = Module(new Core)
+  val memory = Module(new MemoryHierarchy)
+  core.io.can_log_now := io.can_log_now
+  memory.io.fetch <> core.io.imem
+  memory.io.data <> core.io.dmem
+  memory.io.control <> core.io.cacheControl
+  io.imem <> memory.io.imem
+  io.dmem <> memory.io.dmem
+  core.io.divider <> Module(new Divider).io
+  core.io.multiplier <> Module(new Multiplier).io
+  io.commit <> core.io.commit
+  io.trace <> memory.io.trace
+  io.events := memory.io.events
+}
+
+// Only the simulation harness contains DPI devices.
+class Device extends ExtModule {
+  val clock = IO(Input(Clock()))
+  val reset = IO(Input(Bool()))
+  val axi = IO(Flipped(new AXI4IO(32)))
+}
+
+class simulation_top extends Module {
+  val io = IO(new Bundle {
+    val commit = new CommitIO
+    val trace = Valid(new StoreTrace)
+    val can_log_now = Input(Bool())
+  })
+  val cpu = Module(new verilator_top)
+  cpu.io.can_log_now := io.can_log_now
+  io.commit <> cpu.io.commit
+  io.trace <> cpu.io.trace
+  for (port <- Seq(cpu.io.imem, cpu.io.dmem)) {
+    val device = Module(new Device)
+    device.clock := clock
+    device.reset := reset.asBool
+    device.axi <> port
+  }
+  val e = cpu.io.events
+  val counts = Seq(e.iHit, e.dHit, e.l2Hit, e.refill, e.writeback, e.bypass, e.store).map { event =>
+    val count = RegInit(0.U(64.W))
+    when (event) { count := count + 1.U }
+    count
+  }
+  when (io.can_log_now) {
+    printf("I=%d D=%d L2=%d refill=%d writeback=%d bypass=%d store=%d\n", counts: _*)
+  }
 }
 
 object Main {

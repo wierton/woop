@@ -24,7 +24,7 @@ class EXU extends Module {
     val tlb_wport = ValidIO(new TLB_WPORT)
     val tlb_pport = new TLB_PPORT
 
-    val icache_control = ValidIO(new CacheControl)
+    val cacheControl = Decoupled(new CacheControl)
 
     val wb = Flipped(ValidIO(new WriteBackIO))
     val bp = ValidIO(new BypassIO)
@@ -35,7 +35,7 @@ class EXU extends Module {
   val fu_in = RegEnable(io.fu_in.bits, 0.U.asTypeOf(io.fu_in.bits), io.fu_in.fire)
   val fu_valid = RegInit(N)
 
-  io.fu_in.ready := (io.fu_out.ready || !fu_valid) && !io.ex_flush.valid
+  io.fu_in.ready := (io.fu_out.fire || !fu_valid) && !io.ex_flush.valid
 
   val fu_type = fu_in.ops.fu_type
   val fu_op   = fu_in.ops.fu_op
@@ -151,7 +151,8 @@ class EXU extends Module {
     FU_ALU -> alu_ex, FU_LSU -> lsu_ex, FU_PRU -> pru_ex))
 
   /* fu_out */
-  io.fu_out.valid := fu_valid
+  val cacheOp = fu_type === FU_PRU && fu_op === PRU_CACHE
+  io.fu_out.valid := fu_valid && (!cacheOp || io.cacheControl.ready)
   io.fu_out.bits.wb := fu_in.wb
   val wb_info = MuxLookup(fu_type,
     Cat(fu_in.wb.v, fu_in.wb.wen, fu_in.wb.data))(Seq(
@@ -165,7 +166,7 @@ class EXU extends Module {
     io.daddr.resp.bits.paddr, fu_in.ops.op1)
   io.fu_out.bits.ops.fu_type := Mux(fu_in.ops.fu_type === FU_LSU, Mux(
     lsu_ex.et =/= ET_None, FU_PRU, FU_LSU), fu_in.ops.fu_type)
-  io.fu_out.bits.is_cached := Y
+  io.fu_out.bits.is_cached := io.daddr.resp.bits.is_cached
 
   /* write back */
   io.bp.valid := io.fu_out.valid
@@ -174,14 +175,11 @@ class EXU extends Module {
   io.bp.bits.wen := io.fu_out.bits.wb.wen
   io.bp.bits.data := io.fu_out.bits.wb.data
 
-  /* icache_control */
-  val cache_control_target = fu_in.ops.op2(1, 0)
+  /* cacheControl */
   val cache_control_op = fu_in.ops.op2(4, 2)
-  io.icache_control.valid := io.fu_out.fire &&
-    fu_type === FU_PRU && fu_op === PRU_CACHE &&
-    cache_control_target === CONTROL_ICACHE
-  io.icache_control.bits.op := cache_control_op
-  io.icache_control.bits.addr := fu_in.ops.op1
+  io.cacheControl.valid := fu_valid && io.fu_out.ready && cacheOp && !io.ex_flush.valid
+  io.cacheControl.bits.op := cache_control_op
+  io.cacheControl.bits.addr := fu_in.ops.op1
 
   /* tlbr */
   val tlbr_mask = io.tlb_rport.entry.pagemask.asTypeOf(UInt(32.W))

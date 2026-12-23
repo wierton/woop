@@ -31,9 +31,14 @@ void DiffTop::check_states() {
       "cycle %lu: instr: nemu:%08x <> dut:%08x\n", cycles,
       napi_get_instr(), dut_ptr->io_commit_instr);
 
-  if (last_instr_is_store) {
+  if (dut_ptr->io_trace_valid) {
+    uint32_t ls_addr = dut_ptr->io_trace_bits_addr;
+    uint32_t ls_data = dut_ptr->io_trace_bits_data;
+    uint32_t mask = 0;
+    for (int i = 0; i < 4; ++i)
+      if (dut_ptr->io_trace_bits_strb & (1u << i)) mask |= 0xffu << (8 * i);
     uint32_t nemu_mc = napi_mmio_peek(ls_addr, 4);
-    check_eq(nemu_mc, ls_data,
+    check_eq(nemu_mc & mask, ls_data & mask,
         "cycle %lu: M[%08x]: nemu:%08x <> dut:%08x\n",
         cycles, ls_addr, nemu_mc, ls_data);
   }
@@ -124,7 +129,7 @@ void DiffTop::cycle_epilogue() {
   if (!instr.is_syscall() && !instr.is_eret())
     check_states();
 
-  last_instr_is_store = false;
+
 }
 
 void DiffTop::single_cycle() {
@@ -189,8 +194,5 @@ void DiffTop::device_io(int addr, int len, int data,
         ddr[addr + i] = (data >> (i * 8)) & 0xFF;
     }
 
-    last_instr_is_store = true;
-    ls_addr = addr & ~3;
-    memcpy(&ls_data, &ddr[ls_addr], 4);
   }
 }

@@ -99,7 +99,7 @@ class LSU extends Module with LSUConsts {
   io.working := s2_datas.io.deq.valid
   io.dmem.req.valid := io.fu_in.valid
   io.dmem.req.bits.is_cached  := s2_in.is_cached
-  io.dmem.req.bits.addr  := s2_in.ops.op1 & ~(3.U(32.W))
+  io.dmem.req.bits.addr  := Mux(s2_in_op.align, s2_in.ops.op1, s2_in.ops.op1 & "hfffffffc".U)
   io.dmem.req.bits.len   := s2_in_op.len
   io.dmem.req.bits.func  := s2_in_op.func
   io.dmem.req.bits.data  := s2_in_op.memReqDataOf(s2_in.ops.op1, s2_in.ops.op2)

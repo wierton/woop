@@ -1,8 +1,8 @@
 .PHONY: run-% project update clean
 
 EMU_OBJ_DIR    := $(CORE_OBJ_DIR)
-EMU_TOP_MODULE := $(CORE_TOP_MODULE)
-EMU_TOP_V      := $(CORE_TOP_V)
+EMU_TOP_MODULE := simulation_top
+EMU_TOP_V      := $(EMU_OBJ_DIR)/$(EMU_TOP_MODULE).sv
 EMU_SRC_DIR    := $(abspath uncore/$(UNCORE))
 EMU_PREFIX     := $(UNCORE)_top
 EMU_MK         := $(EMU_OBJ_DIR)/$(EMU_PREFIX).mk

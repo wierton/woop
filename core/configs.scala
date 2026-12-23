@@ -25,7 +25,8 @@ object conf {
   val nDCacheWays = 4
   val nDCacheWayBytes = 16
 
-  val nSimICacheEntries = 256
+  val nL2CacheSets = 1024
+  val nL2CacheWays = 4
 
   val TLB_BITS = 5
   val tlbsz = (1 << TLB_BITS)
