@@ -32,7 +32,7 @@ class EXU extends Module {
     val can_log_now = Input(Bool())
   })
 
-  val fu_in = RegEnable(next=io.fu_in.bits, enable=io.fu_in.fire(), init=0.U.asTypeOf(io.fu_in.bits))
+  val fu_in = RegEnable(io.fu_in.bits, 0.U.asTypeOf(io.fu_in.bits), io.fu_in.fire)
   val fu_valid = RegInit(N)
 
   io.fu_in.ready := (io.fu_out.ready || !fu_valid) && !io.ex_flush.valid
@@ -57,7 +57,7 @@ class EXU extends Module {
     res(31, 0)
   }
 
-  val alu_wdata = Mux1H(Array(
+  val alu_wdata = Mux1H(Seq(
     (fu_op === ALU_ADD)  -> (op1 + op2).asUInt,
     (fu_op === ALU_SUB)  -> (op1 - op2).asUInt,
     (fu_op === ALU_SLL)  -> (op1 << op2_sa).asUInt,
@@ -83,20 +83,20 @@ class EXU extends Module {
     (fu_op === ALU_EXT)  -> ext(op1, op2, fu_in.wb.instr.lsb, fu_in.wb.instr.msb),
     (fu_op === ALU_ROTR) -> ((op1 >> op2_sa) | (op1 << (32.U - op2_sa))),
   ))(31, 0)
-  val alu_ov = Mux1H(Array(
+  val alu_ov = Mux1H(Seq(
     (fu_op === ALU_ADD_OV)  -> ((!op1(31) && !op2(31) && alu_wdata(31)) || (op1(31) && op2(31) && !alu_wdata(31))),
     (fu_op === ALU_SUB_OV)  -> ((!op1(31) && op2(31) && alu_wdata(31)) || (op1(31) && !op2(31) && !alu_wdata(31)))))
-  val alu_wen = MuxCase(!alu_ov, Array(
+  val alu_wen = MuxCase(!alu_ov, Seq(
     (fu_op === ALU_MOVN) -> (op2 =/= 0.U),
     (fu_op === ALU_MOVZ) -> (op2 === 0.U)))
-  val alu_ex = 0.U.asTypeOf(new CP0Exception)
+  val alu_ex = WireInit(0.U.asTypeOf(new CP0Exception))
   alu_ex.et := Mux(alu_ov, ET_Ov, ET_None)
   alu_ex.code := EC_Ov
 
   /* lsu addr translation */
   val lsu_op = io.fu_in.bits.ops.fu_op.asTypeOf(new LSUOp)
   val lsu_ex = io.daddr.resp.bits.ex
-  io.daddr.req.valid := io.fu_in.fire() &&
+  io.daddr.req.valid := io.fu_in.fire &&
     io.fu_in.bits.ops.fu_type === FU_LSU
   io.daddr.req.bits.vaddr := io.fu_in.bits.ops.op1
   io.daddr.req.bits.func := lsu_op.func
@@ -112,14 +112,14 @@ class EXU extends Module {
   val pru_wdata = io.cp0_rport.data
 
   /* mtc0 */
-  io.cp0_wport.valid := io.fu_out.fire() &&
+  io.cp0_wport.valid := io.fu_out.fire &&
     fu_type === FU_PRU && fu_op === PRU_MTC0
   io.cp0_wport.bits.addr := cpr_addr
   io.cp0_wport.bits.data := op1
 
   /* pru */
   val pru_ex = WireInit(0.U.asTypeOf(new CP0Exception))
-  val pru_trap = MuxLookup(fu_op, 0.U, Array(
+  val pru_trap = MuxLookup(fu_op, 0.U)(Seq(
     PRU_TGE   -> Cat(Y, op1.asSInt >= op2.asSInt),
     PRU_TGEU  -> Cat(Y, op1 >= op2),
     PRU_TLT   -> Cat(Y, op1.asSInt < op2.asSInt),
@@ -133,11 +133,11 @@ class EXU extends Module {
     PRU_TEQI  -> Cat(Y, op1 === op2),
     PRU_TNEI  -> Cat(Y, op1 =/= op2),
   ))
-  val pru_normal_et = MuxLookup(fu_op, fu_in.ex.et, Array(
+  val pru_normal_et = MuxLookup(fu_op, fu_in.ex.et)(Seq(
     PRU_SYSCALL -> ET_Sys,
     PRU_BREAK   -> ET_Bp,
     PRU_ERET    -> ET_Eret))
-  val pru_normal_code = MuxLookup(fu_op, fu_in.ex.code, Array(
+  val pru_normal_code = MuxLookup(fu_op, fu_in.ex.code)(Seq(
     PRU_SYSCALL -> EC_Sys,
     PRU_BREAK   -> EC_Bp))
   pru_ex := fu_in.ex
@@ -147,14 +147,14 @@ class EXU extends Module {
     0.U), pru_normal_code)
 
   /* exception */
-  io.fu_out.bits.ex := MuxLookup(fu_type, fu_in.ex, Array(
+  io.fu_out.bits.ex := MuxLookup(fu_type, fu_in.ex)(Seq(
     FU_ALU -> alu_ex, FU_LSU -> lsu_ex, FU_PRU -> pru_ex))
 
   /* fu_out */
   io.fu_out.valid := fu_valid
   io.fu_out.bits.wb := fu_in.wb
   val wb_info = MuxLookup(fu_type,
-    Cat(fu_in.wb.v, fu_in.wb.wen, fu_in.wb.data), Array(
+    Cat(fu_in.wb.v, fu_in.wb.wen, fu_in.wb.data))(Seq(
     FU_ALU -> Cat(Y, alu_wen, alu_wdata),
     FU_PRU -> Cat(pru_wen, pru_wen, pru_wdata)))
   io.fu_out.bits.wb.v := wb_info(33)
@@ -177,7 +177,7 @@ class EXU extends Module {
   /* icache_control */
   val cache_control_target = fu_in.ops.op2(1, 0)
   val cache_control_op = fu_in.ops.op2(4, 2)
-  io.icache_control.valid := io.fu_out.fire() &&
+  io.icache_control.valid := io.fu_out.fire &&
     fu_type === FU_PRU && fu_op === PRU_CACHE &&
     cache_control_target === CONTROL_ICACHE
   io.icache_control.bits.op := cache_control_op
@@ -186,7 +186,7 @@ class EXU extends Module {
   /* tlbr */
   val tlbr_mask = io.tlb_rport.entry.pagemask.asTypeOf(UInt(32.W))
   io.tlb_rport.index := io.cp0_tlbr_port.index.index
-  io.cp0_tlbw_port.valid := io.fu_out.fire() &&
+  io.cp0_tlbw_port.valid := io.fu_out.fire &&
     fu_type === FU_PRU && fu_op === PRU_TLBR
   io.cp0_tlbw_port.bits.pagemask._0 := 0.U
   io.cp0_tlbw_port.bits.pagemask._1 := 0.U
@@ -212,7 +212,7 @@ class EXU extends Module {
   /* tlbw */
   val cpr_random = RegInit(0.U.asTypeOf(new CP0Random))
   val tlbw_mask = ~io.cp0_tlbr_port.pagemask.mask.asTypeOf(UInt(32.W))
-  io.tlb_wport.valid := io.fu_out.fire() &&
+  io.tlb_wport.valid := io.fu_out.fire &&
     fu_type === FU_PRU && (fu_op === PRU_TLBWI ||
     fu_op === PRU_TLBWR)
   io.tlb_wport.bits.index := Mux(fu_op === PRU_TLBWI, io.cp0_tlbr_port.index.index, cpr_random.index)
@@ -234,14 +234,14 @@ class EXU extends Module {
 
   /* tlbp */
   io.tlb_pport.entry_hi := io.cp0_tlbr_port.entry_hi
-  io.cp0_tlbp_port.valid := io.fu_out.fire() &&
+  io.cp0_tlbp_port.valid := io.fu_out.fire &&
     fu_type === FU_PRU && fu_op === PRU_TLBP
   io.cp0_tlbp_port.bits.index := io.tlb_pport.index
 
   /* pipeline logic */
-  when (io.ex_flush.valid || (!io.fu_in.fire() && io.fu_out.fire())) {
+  when (io.ex_flush.valid || (!io.fu_in.fire && io.fu_out.fire)) {
     fu_valid := N
-  } .elsewhen(!io.ex_flush.valid && io.fu_in.fire()) {
+  } .elsewhen(!io.ex_flush.valid && io.fu_in.fire) {
     fu_valid := Y
   }
 

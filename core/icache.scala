@@ -47,15 +47,14 @@ class ICache extends Module {
   // s1_out_valid = s1_valid
   // s1_out_ready = s2_match
   val s1_valid = RegInit(N)
-  val s1_addr = RegEnable(next=s0_addr,
-    enable=io.in.req.fire(), init=0.U.asTypeOf(s0_addr))
+  val s1_addr = RegEnable(s0_addr, 0.U.asTypeOf(s0_addr), io.in.req.fire)
   val s1_matches = Reverse(Cat(for (i <- 0 until conf.nICacheWays) yield (vbits.io.rdata(i) && tags.io.rdata(i) === s1_addr.tag)))
   val s1_match = s1_matches.orR
   datas.io.raddr := Mux1H(for (i <- 0 until conf.nICacheWays)
     yield s1_matches(i) -> ((s1_addr.setno << log2Ceil(conf.nICacheWays)) + i.U))
-  when (io.ex_flush || (!io.in.req.fire() && s1_match)) {
+  when (io.ex_flush || (!io.in.req.fire && s1_match)) {
     s1_valid := N
-  } .elsewhen (!io.ex_flush && io.in.req.fire()) {
+  } .elsewhen (!io.ex_flush && io.in.req.fire) {
     s1_valid := Y
   }
   io.in.req.ready := s1_match || !s1_valid
@@ -64,7 +63,7 @@ class ICache extends Module {
   // s2_in_ready = s2_match
   val s2_valid = RegInit(N)
   val s2_match = RegNext(s1_match)
-  val s2_addr = RegEnable(s1_addr, enable=s1_valid && s2_match, init=0.U.asTypeOf(s1_addr))
+  val s2_addr = RegEnable(s1_addr, 0.U.asTypeOf(s1_addr), s1_valid && s2_match)
   when (s1_match) {
   }
 }
@@ -102,7 +101,7 @@ class SimICache extends Module {
     }
   }
   
-  when (reset.toBool) {
+  when (reset.asBool) {
     for (i <- 0 until conf.nSimICacheEntries) {
       cache(i).v := N
     }
@@ -111,44 +110,44 @@ class SimICache extends Module {
   val flush = io.br_flush || io.ex_flush
 
   val s0_valid = RegInit(N)
-  val s0_in = RegEnable(next=io.in.req.bits, enable=io.in.req.fire(), init=0.U.asTypeOf(io.in.req.bits))
+  val s0_in = RegEnable(io.in.req.bits, 0.U.asTypeOf(io.in.req.bits), io.in.req.fire)
   val s0_out_ready = WireInit(N)
   val s0_out_fire = s0_valid && s0_out_ready
   io.in.req.ready := s0_out_ready || !s0_valid
-  when (flush || (!io.in.req.fire() && s0_out_fire)) {
+  when (flush || (!io.in.req.fire && s0_out_fire)) {
     s0_valid := N
-  } .elsewhen(!flush && io.in.req.fire()) {
+  } .elsewhen(!flush && io.in.req.fire) {
     s0_valid := Y
   }
 
   val s1_in_fire = s0_out_fire
   val s1_valid = RegInit(N)
-  val s1_in = RegEnable(next=s0_in, enable=s1_in_fire, init=0.U.asTypeOf(s0_in))
+  val s1_in = RegEnable(s0_in, 0.U.asTypeOf(s0_in), s1_in_fire)
   val s1_tag = tagOf(s1_in.addr)
   val s1_entry = cache(idxOf(s1_in.addr))
   val s1_hit = s1_tag === s1_entry.tag && s1_entry.v
   val s1_req = RegInit(N)
   val s1_resp = RegInit(N)
   val s1_ex_wait_en = io.ex_flush && (s1_req || s1_resp)
-  val s1_ex_wait = RegEnable(next=io.ex_flush, enable=s1_ex_wait_en, init=N)
+  val s1_ex_wait = RegEnable(io.ex_flush, N, s1_ex_wait_en)
   val s1_ex_flush = (io.ex_flush && !s1_req && !s1_resp) ||
-    (s1_ex_wait && io.out.resp.fire())
+    (s1_ex_wait && io.out.resp.fire)
   s0_out_ready := (io.in.resp.ready && s1_hit) || !s1_valid
   io.in.resp.valid := s1_valid && s1_hit && !s1_ex_wait
   io.in.resp.bits.data := s1_entry.data
-  when (s1_ex_flush || (!s1_in_fire && io.in.resp.fire()) ||
-    (io.br_flush && io.in.resp.fire())) {
+  when (s1_ex_flush || (!s1_in_fire && io.in.resp.fire) ||
+    (io.br_flush && io.in.resp.fire)) {
     s1_valid := N
   } .elsewhen(!s1_ex_flush && s1_in_fire) {
     s1_valid := Y
   }
 
   when (!io.ex_flush && s1_valid && !s1_hit && !s1_resp) { s1_req := Y }
-  when (s1_req && io.out.req.fire()) {
+  when (s1_req && io.out.req.fire) {
     s1_req := N
     s1_resp := Y
   }
-  when (s1_resp && io.out.resp.fire()) {
+  when (s1_resp && io.out.resp.fire) {
     s1_resp := N
     s1_entry.v := Y
     s1_entry.tag := s1_tag
@@ -189,19 +188,18 @@ class IMemCistern(entries:Int) extends Module {
   val tail = RegInit(0.U(log2Ceil(entries).W))
   val is_full = RegInit(N)
   val is_empty = RegInit(Y)
-  val q_head = queue(head)
   val q_tail = queue(tail)
   def next(v:UInt) = Mux(v + 1.U === entries.U, 0.U, v + 1.U)
   val next_head = next(head)
   val next_tail = next(tail)
   val mreq_working = RegInit(N)
 
-  io.in.req.ready := (!is_full || io.in.resp.fire()) && !mreq_working
+  io.in.req.ready := (!is_full || io.in.resp.fire) && !mreq_working
   io.in.resp.valid := q_tail.req.valid && q_tail.resp.valid && !mreq_working
   io.in.resp.bits := q_tail.resp.bits
 
   /* flush signals */
-  when (io.ex_flush || (io.br_flush && io.in.resp.fire())) {
+  when (io.ex_flush || (io.br_flush && io.in.resp.fire)) {
     head := 0.U
     tail := 0.U
     is_full := N
@@ -210,7 +208,7 @@ class IMemCistern(entries:Int) extends Module {
       queue(i).req.valid := N
       queue(i).resp.valid := N
     }
-  } .elsewhen(io.br_flush && !io.in.resp.fire()) {
+  } .elsewhen(io.br_flush && !io.in.resp.fire) {
     for (i <- 0 until entries) {
       when (i.U =/= tail) {
         queue(i).req.valid := N
@@ -221,21 +219,22 @@ class IMemCistern(entries:Int) extends Module {
     is_full := N
     is_empty := N
   } .otherwise {
-    when (io.in.req.fire()) {
+    when (io.in.req.fire) {
+      val q_head = queue(head)
       q_head.req.valid := Y
       q_head.req.bits := io.in.req.bits
       q_head.resp.valid := N
       head := next_head
       is_empty := N
-      when (next_head === tail && !io.in.resp.fire()) {
+      when (next_head === tail && !io.in.resp.fire) {
         is_full := Y
       }
     }
 
-    when (io.in.resp.fire()) {
+    when (io.in.resp.fire) {
       tail := next_tail
-      when (!(is_full && io.in.req.fire())) { is_full := N }
-      when (next_tail === head && !io.in.req.fire()) {
+      when (!(is_full && io.in.req.fire)) { is_full := N }
+      when (next_tail === head && !io.in.req.fire) {
         is_empty := Y
       }
     }
@@ -254,10 +253,10 @@ class IMemCistern(entries:Int) extends Module {
   io.out.req.valid := mreq_valid
   io.out.req.bits := q_cur.req.bits
   io.out.resp.ready := Y
-  when (io.out.req.fire()) {
+  when (io.out.req.fire) {
     mreq_valid := N
   }
-  when (io.out.resp.fire()) {
+  when (io.out.resp.fire) {
     q_cur.resp.valid := Y
     q_cur.resp.bits := io.out.resp.bits
     when (mreq_idx === tail) {

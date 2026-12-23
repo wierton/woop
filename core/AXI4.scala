@@ -11,7 +11,7 @@ class HandShakeIO extends Bundle {
   val valid = Output(Bool())
   val ready = Input(Bool())
 
-  def fire() = valid && ready
+  def fire = valid && ready
 }
 
 abstract class AXI4ChannelA extends HandShakeIO
@@ -45,7 +45,6 @@ class AXI4ChannelW(data_width: Int) extends HandShakeIO
   val last = Output(Bool())
   val user = Output(UInt(5.W))
 
-  override def cloneType = { new AXI4ChannelW(data_width).asInstanceOf[this.type] }
 }
 
 class AXI4ChannelB extends HandShakeIO
@@ -64,7 +63,6 @@ class AXI4ChannelR(data_width: Int) extends HandShakeIO
   val last = Output(Bool())
   val user = Output(UInt(5.W))
 
-  override def cloneType = { new AXI4ChannelR(data_width).asInstanceOf[this.type] }
 }
 
 class AXI4IO(data_width: Int) extends Bundle 
@@ -75,5 +73,4 @@ class AXI4IO(data_width: Int) extends Bundle
   val ar = new AXI4ChannelAR
   val r = Flipped(new AXI4ChannelR(data_width))
 
-  override def cloneType = { new AXI4IO(data_width).asInstanceOf[this.type] }
 }

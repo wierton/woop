@@ -20,7 +20,7 @@ EMU_LDFLAGS := $(MIPS32_NEMU_LIB) -lpthread -lreadline -lSDL $(ASAN_LDFLAGS)
 
 $(EMU_BIN): $(EMU_MK) $(EMU_CXXFILES)
 	@echo + $(EMU_BIN)
-	@cd $(@D) && make -s -f $(notdir $<)
+	@cd $(@D) && $(MAKE) -s -f $(notdir $<)
 	@touch $<
 
 $(EMU_MK): $(EMU_TOP_V) $(EMU_CXXFILES) $(EMU_LIB_V)
@@ -41,7 +41,7 @@ run-%: project compile-%
 update: $(EMU_MK)
 	@rm -rf $(EMU_BIN)
 	@echo + $(EMU_BIN)
-	@cd $(dir $(EMU_BIN)) && make -s -f $(notdir $<)
+	@cd $(dir $(EMU_BIN)) && $(MAKE) -s -f $(notdir $<)
 	@touch $<
 
 clean:

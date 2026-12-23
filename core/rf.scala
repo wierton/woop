@@ -21,21 +21,21 @@ class RegFile extends Module {
   val wbids = Mem(32, UInt(conf.INSTR_ID_SZ.W))
   val wb_rf = Mem(32, UInt(conf.xprlen.W))
   val bp_rf = Mem(32, UInt(conf.xprlen.W))
-  val rf_dirtys = Mem(32, Bool())
-  val bp_readys = Mem(32, Bool())
+  // Issue overrides writeback and bypass on a same-register collision.
+  // Use registers so the update priority is defined even on a flush.
+  val rf_dirtys = RegInit(VecInit(Seq.fill(32)(false.B)))
+  val bp_readys = RegInit(VecInit(Seq.fill(32)(false.B)))
 
-  when (reset.toBool) {
+  when (reset.asBool) {
     for (i <- 0 until 32) {
       wbids(i) := 0.U
-      rf_dirtys(i) := 0.U
-      bp_readys(i) := 0.U
       wb_rf(i) := 0.U
     }
   }
 
   def bypass_match(idx:UInt) = io.bp.valid && io.bp.bits.v && io.bp.bits.wen && io.bp.bits.rd_idx === idx
   def rf_data_ready(idx:UInt) = !rf_dirtys(idx) || bp_readys(idx) || bypass_match(idx) || idx === 0.U
-  def rf_data_bits(idx:UInt) = MuxCase(0.U, Array(
+  def rf_data_bits(idx:UInt) = MuxCase(0.U, Seq(
     (idx === 0.U) -> 0.U,
     !rf_dirtys(idx) -> wb_rf(idx),
     bypass_match(idx) -> io.bp.bits.data,
@@ -62,7 +62,6 @@ class RegFile extends Module {
     bp_readys(io.bp.bits.rd_idx) := Y
   }
 
-  /* sequence matter */
   when (io.rfio.wen) {
     rf_dirtys(io.rfio.rd_idx) := Y
     bp_readys(io.rfio.rd_idx) := N

@@ -27,7 +27,7 @@ abstract class CPRS extends Module {
   val cpr_ebase     = RegInit(0.U(32.W))
   val cpr_config    = Reg(new CP0Config)
   val cpr_config1   = Reg(new CP0Config1)
-  when(reset.toBool) {
+  when(reset.asBool) {
     cpr_index.init()
     cpr_entry_hi.init()
     cpr_entry_lo0.init()
@@ -61,7 +61,7 @@ class CP0 extends CPRS with LSUConsts {
 
   /* cpr io */
   val cpr_raddr = io.rport.addr
-  io.rport.data := MuxLookup(cpr_raddr, 0.U, Array(
+  io.rport.data := MuxLookup(cpr_raddr, 0.U)(Seq(
     CPR_INDEX     -> cpr_index.asUInt,
     CPR_ENTRY_LO0 -> cpr_entry_lo0.asUInt,
     CPR_ENTRY_LO1 -> cpr_entry_lo1.asUInt,
@@ -143,7 +143,7 @@ class CP0 extends CPRS with LSUConsts {
         val is_br = io.ehu.wb.is_br
         val is_ds = io.ehu.wb.is_ds
         cpr_cause.BD := Mux(is_intr_ex, is_br, is_ds)
-        cpr_epc := MuxCase(io.ehu.wb.pc, Array(
+        cpr_epc := MuxCase(io.ehu.wb.pc, Seq(
           (is_intr_ex && is_br) -> io.ehu.wb.pc,
           (is_intr_ex && !is_br) -> io.ehu.wb.npc,
           is_ds -> (io.ehu.wb.pc - 4.U)))
@@ -172,7 +172,7 @@ class CP0 extends CPRS with LSUConsts {
       }
     }
   }
-  val offset = MuxCase(0x180.U, Array(
+  val offset = MuxCase(0x180.U, Seq(
     cpr_status.EXL -> 0x180.U,
     (io.ehu.ex.et === ET_TLB_REFILL) -> 0x000.U,
     (is_intr_ex && cpr_cause.IV.asBool) -> 0x200.U))

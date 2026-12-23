@@ -19,14 +19,14 @@ class MSUPipelineStage extends Module {
     val can_log_now = Input(Bool())
   })
 
-  val fu_in = RegEnable(next=io.fu_in.bits, enable=io.fu_in.fire(), init=0.U.asTypeOf(io.fu_in.bits))
+  val fu_in = RegEnable(io.fu_in.bits, 0.U.asTypeOf(io.fu_in.bits), io.fu_in.fire)
   val fu_valid = RegInit(N)
   io.fu_in.ready := Y
   io.fu_out.valid := fu_valid
   io.fu_out.bits := fu_in.wb
-  when (!io.fu_in.fire() && io.fu_out.fire()) {
+  when (!io.fu_in.fire && io.fu_out.fire) {
     fu_valid := N
-  } .elsewhen(io.fu_in.fire()) {
+  } .elsewhen(io.fu_in.fire) {
     fu_valid := Y
   }
 
@@ -89,7 +89,7 @@ class MSU extends Module {
     (to_mdu && mdu.io.fu_in.ready) ||
     (to_psu && psu.io.fu_in.ready)
   io.wb.valid := lsu.io.fu_out.valid || mdu.io.fu_out.valid || psu.io.fu_out.valid
-  io.wb.bits := Mux1H(Array(
+  io.wb.bits := Mux1H(Seq(
     lsu.io.fu_out.valid -> lsu.io.fu_out.bits,
     mdu.io.fu_out.valid -> mdu.io.fu_out.bits,
     psu.io.fu_out.valid -> psu.io.fu_out.bits))

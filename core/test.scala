@@ -42,7 +42,7 @@ class RespYourReq extends Module {
   io.in.req.ready := Y
   io.in.resp.valid := RegNext(io.in.req.valid)
   io.in.resp.bits.data := RegNext(io.in.req.bits.data)
-  when (io.in.req.fire()) {
+  when (io.in.req.fire) {
     printf("%d: resp %x\n", GTimer(), io.in.resp.bits.data);
   }
 }

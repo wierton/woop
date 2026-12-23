@@ -93,9 +93,9 @@ class LSU extends Module with LSUConsts {
   val s2_in = io.fu_in.bits
   val s2_in_op = s2_in.ops.fu_op.asTypeOf(new LSUOp)
   val s2_datas = Module(new Queue(new EHU_MSU_IO, conf.mio_cycles))
-  s2_datas.io.enq.valid := io.dmem.req.fire()
+  s2_datas.io.enq.valid := io.dmem.req.fire
   s2_datas.io.enq.bits := s2_in
-  s2_datas.io.deq.ready := io.dmem.resp.fire()
+  s2_datas.io.deq.ready := io.dmem.resp.fire
   io.working := s2_datas.io.deq.valid
   io.dmem.req.valid := io.fu_in.valid
   io.dmem.req.bits.is_cached  := s2_in.is_cached
@@ -125,7 +125,7 @@ class LSU extends Module with LSUConsts {
   io.fu_out.bits.ip7 := s3_in.wb.ip7
   io.fu_out.bits.is_br := s3_in.wb.is_br
   io.fu_out.bits.npc := s3_in.wb.npc
-  io.fu_out.bits.data := MuxCase(ret_data, Array(
+  io.fu_out.bits.data := MuxCase(ret_data, Seq(
     (s3_in_op.asUInt === LSU_SC) -> 1.U,
     (s3_in_op.asUInt === LSU_LB) -> ret_data(7, 0).asTypeOf(SInt(32.W)).asUInt,
     (s3_in_op.asUInt === LSU_LH) -> ret_data(15, 0).asTypeOf(SInt(32.W)).asUInt))

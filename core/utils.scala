@@ -33,8 +33,9 @@ class ROB[T<:Data](gen:T, idw:Int, nEnq:Int=1) extends Module {
 
   io.deq.valid := q_head.valid
   io.deq.bits := q_head.bits
-  when (io.deq.fire()) {
-    q_head.valid := false.B
+  when (io.deq.fire) {
+    // Keep the dequeue write on a separate port from the asynchronous head read.
+    queue(head).valid := false.B
     head := head + 1.U
   }
 
@@ -51,7 +52,7 @@ class ROB[T<:Data](gen:T, idw:Int, nEnq:Int=1) extends Module {
     for (i <- 0 until entries) { queue(i).valid := false.B }
   }
 
-  when (reset.toBool) {
+  when (reset.asBool) {
     for (i <- 0 until entries) { queue(i).valid := false.B }
   }
 }
@@ -80,7 +81,7 @@ class Cistern[T<:Data](gen:T, entries:Int) extends Module {
   val onoff = RegInit(true.B)
   val size = RegInit(0.U(log2Ceil(entries + 1).W))
   val queue = Module(new Queue(gen, entries))
-  size := size + queue.io.enq.fire() - queue.io.deq.fire()
+  size := size + queue.io.enq.fire - queue.io.deq.fire
   queue.io.enq <> io.enq
 
   io.deq.bits := queue.io.deq.bits

@@ -19,7 +19,7 @@ class IDU extends Module with LSUConsts with MDUConsts {
   })
 
   val isu = Module(new ISU)
-  val fu_in = RegEnable(next=io.fu_in.bits, enable=io.fu_in.fire(), init=0.U.asTypeOf(io.fu_in.bits))
+  val fu_in = RegEnable(io.fu_in.bits, 0.U.asTypeOf(io.fu_in.bits), io.fu_in.fire)
   val fu_valid = RegInit(N)
 
   isu.io.can_log_now := io.can_log_now
@@ -165,7 +165,7 @@ class IDU extends Module with LSUConsts with MDUConsts {
   isu.io.fu_in.bits.instr := instr
   isu.io.fu_in.bits.pc := fu_in.pc
   isu.io.fu_in.bits.ex := MuxCase(
-    0.U.asTypeOf(new CP0Exception), Array(
+    0.U.asTypeOf(new CP0Exception), Seq(
       (fu_in.ex.et =/= ET_None) -> fu_in.ex,
       (!valid) -> ri_ex))
   isu.io.rfio <> io.rfio
@@ -173,9 +173,9 @@ class IDU extends Module with LSUConsts with MDUConsts {
 
   io.fu_out <> isu.io.fu_out
 
-  when (io.ex_flush.valid || (!io.fu_in.fire() && isu.io.fu_in.fire())) {
+  when (io.ex_flush.valid || (!io.fu_in.fire && isu.io.fu_in.fire)) {
     fu_valid := N
-  } .elsewhen(!io.ex_flush.valid && io.fu_in.fire()) {
+  } .elsewhen(!io.ex_flush.valid && io.fu_in.fire) {
     fu_valid := Y
   }
 

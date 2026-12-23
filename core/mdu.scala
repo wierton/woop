@@ -52,7 +52,7 @@ class MDU_Multiplier extends Module with MDUConsts {
   pipe_in.fu_op := io.fu_in.bits.fu_op
   pipe_in.op1 := io.fu_in.bits.op1
   pipe_in.wb := io.fu_in.bits.wb
-  val fu_pipe = Pipe(io.fu_in.fire(), pipe_in, conf.mul_stages)
+  val fu_pipe = Pipe(io.fu_in.fire, pipe_in, conf.mul_stages)
 
   io.multiplier.data_a := Mux(pipe_in.fu_op === MDU_MULT,
     op1.asTypeOf(SInt(33.W)).asUInt,
@@ -181,8 +181,8 @@ class MDU extends Module with MDUConsts {
   rob.io.enq(1).bits.data := divider.io.fu_out.bits
 
   io.fu_in.ready := !is_div || divider.io.fu_in.ready
-  when (io.fu_in.fire()) { mduid := mduid + 1.U }
-  fu_sz := fu_sz + io.fu_in.fire() - io.fu_out.valid
+  when (io.fu_in.fire) { mduid := mduid + 1.U }
+  fu_sz := fu_sz + io.fu_in.fire - io.fu_out.valid
 
   val fu_op = rob.io.deq.bits.fu_op
   val wb_rd = fu_op.asTypeOf(new MDUOp).wb_reg === WB_RD
@@ -191,13 +191,13 @@ class MDU extends Module with MDUConsts {
   val out_lo = rob.io.deq.bits.lo
   val mul = Cat(out_hi, out_lo)
   val hilo = Cat(hi, lo)
-  val wb_data = Mux1H(Array(
+  val wb_data = Mux1H(Seq(
     (fu_op === MDU_MFHI) -> hi,
     (fu_op === MDU_MFLO) -> lo,
     (fu_op === MDU_MUL)  -> mul(31, 0)))
 
   when (rob.io.deq.valid && wb_hilo) {
-    hi := MuxLookup(fu_op, 0.U, Array(
+    hi := MuxLookup(fu_op, 0.U)(Seq(
       MDU_MTHI  -> rob.io.deq.bits.op1,
       MDU_MTLO  -> hi,
       MDU_MULT  -> out_hi,
@@ -208,7 +208,7 @@ class MDU extends Module with MDUConsts {
       MDU_MADDU -> (hilo + mul)(63, 32),
       MDU_MSUB  -> (hilo - mul)(63, 32),
       MDU_MSUBU -> (hilo - mul)(63, 32)))
-    lo := MuxLookup(fu_op, 0.U, Array(
+    lo := MuxLookup(fu_op, 0.U)(Seq(
       MDU_MTHI  -> lo,
       MDU_MTLO  -> rob.io.deq.bits.op1,
       MDU_MULT  -> out_lo,

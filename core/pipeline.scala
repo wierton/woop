@@ -64,7 +64,7 @@ abstract class PiplineUnit1Cycle extends Module {
     val flush = Input(Bool())
   })
 
-  val fu_in = RegEnable(next=io.in.bits, enable=io.in.fire(), init=0.U.asTypeOf(io.in.bits))
+  val fu_in = RegEnable(io.in.bits, 0.U.asTypeOf(io.in.bits), io.in.fire)
   val fu_valid = RegInit(N)
 
   io.in.ready := io.out.ready || !fu_valid
@@ -72,9 +72,9 @@ abstract class PiplineUnit1Cycle extends Module {
   io.out.valid := fu_valid
   io.out.bits := Compute(fu_in)
 
-  when (io.flush || (!io.in.fire() && io.out.fire())) {
+  when (io.flush || (!io.in.fire && io.out.fire)) {
     fu_valid := N
-  } .elsewhen (!io.flush && io.in.fire()) {
+  } .elsewhen (!io.flush && io.in.fire) {
     fu_valid := Y
   }
 }
@@ -88,7 +88,7 @@ abstract class PiplineUnitNCycles extends Module {
   })
 
   val ncycles = 12
-  val fu_in = RegEnable(next=io.in.bits, enable=io.in.fire(), init=0.U.asTypeOf(io.in.bits))
+  val fu_in = RegEnable(io.in.bits, 0.U.asTypeOf(io.in.bits), io.in.fire)
   val fu_valids = RegInit(0.U(ncycles.W))
 
   io.in.ready := io.out.ready || !fu_valids(0)
@@ -98,9 +98,9 @@ abstract class PiplineUnitNCycles extends Module {
 
   when (io.flush) {
     fu_valids := 0.U
-  } .elsewhen (!io.in.fire() && io.out.fire()) {
+  } .elsewhen (!io.in.fire && io.out.fire) {
     fu_valids := Cat(N, fu_valids >> 1)
-  } .elsewhen (io.in.fire()) {
+  } .elsewhen (io.in.fire) {
     fu_valids := Cat(Y, fu_valids >> 1)
   }
 }
@@ -120,9 +120,9 @@ abstract class PiplineUnitNCyclesWithData extends Module {
   m.io.flush := io.flush
 
   val fu_datas = Module(new Queue(new FU_IN, ncycles))
-  fu_datas.io.enq.valid := m.io.in.fire()
+  fu_datas.io.enq.valid := m.io.in.fire
   fu_datas.io.enq.bits := io.in.bits
-  fu_datas.io.deq.ready := m.io.out.fire()
+  fu_datas.io.deq.ready := m.io.out.fire
 
   io.in.ready := m.io.in.ready
   io.out.valid := m.io.out.valid
@@ -138,7 +138,7 @@ abstract class PiplineUnit1CycleWithData extends Module {
   })
 
   val m = Module(new AtLeastNCyclesModule(1))
-  val fu_data = RegEnable(next=0.U.asTypeOf(new FU_IN), enable=m.io.in.fire(), init=0.U.asTypeOf(new FU_IN))
+  val fu_data = RegEnable(0.U.asTypeOf(new FU_IN), 0.U.asTypeOf(new FU_IN), m.io.in.fire)
 
   io.in.ready := m.io.in.ready
 

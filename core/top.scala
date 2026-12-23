@@ -7,8 +7,8 @@ import woop.configs._
 import woop.utils._
 import woop.consts._
 
-class SimDev extends BlackBox {
-  val io = IO(new Bundle {
+class SimDev extends ExtModule {
+  val io = FlatIO(new Bundle {
     val clock = Input(Clock())
     val reset = Input(Bool())
     val in = Flipped(new MemIO)
@@ -27,11 +27,13 @@ class DeviceAccessor extends Module {
   dev.io.clock := io.clock
   dev.io.reset := io.reset
 
-  val lfsr = LFSR16(io.in.asUInt.xorR)
+  // Match the seed and bit order of the original LFSR16.
+  val lfsr = Reverse(random.FibonacciLFSR.maxPeriod(
+    16, io.in.asUInt.xorR, seed = Some(BigInt(1) << 15)))
   val delay = RegInit(0.U(4.W))
   if (conf.random_delay) {
     io.in.req <> dev.io.in.req
-    when (io.in.req.fire()) { delay := lfsr }
+    when (io.in.req.fire) { delay := lfsr }
     .otherwise {
       delay := Mux(delay === 0.U, 0.U, delay - 1.U)
     }
@@ -58,7 +60,8 @@ class Divider extends Module {
   val io = IO(Flipped(new DividerIO))
   val dividend = io.data_dividend_tdata.asSInt
   val divisor = io.data_divisor_tdata.asSInt
-  val quotient = (dividend / divisor).asUInt
+  // Signed division now produces an extra bit. The divider port carries 40 bits.
+  val quotient = (dividend / divisor).asUInt(39, 0)
   val remainder = (dividend % divisor).asUInt
   require(quotient.getWidth == 40)
   require(remainder.getWidth == 40)
@@ -203,13 +206,13 @@ class zedboard_top extends loongson_top {
 }
 
 object Main {
-  def main(args:Array[String]):Unit = {
-    val top = args(0)
-    val chiselArgs = args.slice(1, args.length)
-    chisel3.Driver.execute(chiselArgs, () => {
-      val clazz = Class.forName("woop.core."+top)
-      val constructor = clazz.getConstructor()
-      constructor.newInstance().asInstanceOf[Module]
-    })
+  def main(args: Array[String]): Unit = {
+    require(args.length == 2, "Expected a top module and an output path")
+    val constructor = Class.forName("woop.core." + args.head).getConstructor()
+    val rtl = _root_.circt.stage.ChiselStage.emitSystemVerilog(
+      constructor.newInstance().asInstanceOf[Module],
+      firtoolOpts = Array("--default-layer-specialization=enable")
+    )
+    java.nio.file.Files.writeString(java.nio.file.Path.of(args(1)), rtl)
   }
 }

@@ -118,7 +118,7 @@ object printv {
     printf("%d: "+msg+": "+fmts.trim+"\n", bits:_*)
   }
 
-  def apply(module:String, sigs:Array[(String,Data)]) {
+  def apply(module:String, sigs:Array[(String,Data)]): Unit = {
     var fmts = ""
     var bits = Seq[Bits](GTimer())
     for ((name, sig) <- sigs) {

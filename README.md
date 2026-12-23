@@ -6,13 +6,13 @@ This document provides instructions for setting up the environment, building, an
 
 Ensure you have the following software installed on your system:
 
-  * **Java 8**: Verify your installation using `javac -version`.
+  * **Java 17**: Verify your installation using `javac -version`.
     ```bash
     # Example Java environment configuration (optional, if not already set)
-    export JAVA_HOME=/usr/lib/jvm/java-8-openjdk-amd64
+    export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
     export PATH=$JAVA_HOME/bin:$PATH
     ```
-  * **SBT**: Version 1.3.13 is required (this should be configured in `project/build.properties`).
+  * **sbt** 2.1.4 is pinned in `project/build.properties`. The build uses Scala 2.13.18 and Chisel 7.17.0. Chisel resolves its matching FIRRTL compiler (`firtool`) on first use.
   * **GNU Make**: A standard build automation tool.
   * **Verilator**: The default uncore simulator.
   * **MIPS Cross-Compiler Toolchain**: Needed for compiling workloads.

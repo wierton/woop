@@ -27,10 +27,9 @@ class IMemPipe[T<:Data:ru.TypeTag](gen:T, entries:Int) extends Module {
   def next(v:UInt) = Mux(v + 1.U === entries.U, 0.U, v + 1.U)
   val next_head = next(head)
   val next_tail = next(tail)
-  val q_head = queue(head)
-  val clear_all = io.ex_flush.valid || io.deq.fire()
+  val clear_all = io.ex_flush.valid || io.deq.fire
 
-  when (reset.toBool) {
+  when (reset.asBool) {
     for (i <- 0 until entries) {
       queue(i) := 0.U.asTypeOf(queue(i))
     }
@@ -47,13 +46,13 @@ class IMemPipe[T<:Data:ru.TypeTag](gen:T, entries:Int) extends Module {
   //   keep tail, set head to next_tail
   //  enq !br !ex  deq:
 
-  when (io.ex_flush.valid || (io.br_flush.valid && io.deq.fire())) {
+  when (io.ex_flush.valid || (io.br_flush.valid && io.deq.fire)) {
     head := 0.U
     tail := 0.U
     is_full := N
     is_empty := Y
     for (i <- 0 until entries) { queue(i).valid := N }
-  } .elsewhen(io.br_flush.valid && !io.deq.fire()) {
+  } .elsewhen(io.br_flush.valid && !io.deq.fire) {
     for (i <- 0 until entries) {
       when (i.U =/= tail) { queue(i).valid := N }
     }
@@ -61,20 +60,21 @@ class IMemPipe[T<:Data:ru.TypeTag](gen:T, entries:Int) extends Module {
     is_full := N
     is_empty := N
   } .otherwise {
-    when (io.enq.fire()) {
+    when (io.enq.fire) {
+      val q_head = queue(head)
       q_head.valid := Y
       q_head.bits := io.enq.bits
       head := next_head
       is_empty := N
-      when (next_head === tail && !io.deq.fire()) {
+      when (next_head === tail && !io.deq.fire) {
         is_full := Y
       }
     }
 
-    when (io.deq.fire()) {
+    when (io.deq.fire) {
       tail := next_tail
-      when (!(is_full && io.enq.fire())) { is_full := N }
-      when (next_tail === head && !io.enq.fire()) {
+      when (!(is_full && io.enq.fire)) { is_full := N }
+      when (next_tail === head && !io.enq.fire) {
         is_empty := Y
       }
     }
@@ -112,13 +112,13 @@ class IFU extends Module {
   })
 
   // init to be valid, the first instruction
-  val pc = RegInit(UInt(conf.xprlen.W), init=conf.start_addr)
+  val pc = RegInit(UInt(conf.xprlen.W), conf.start_addr)
   val pc_misaligned = pc(1, 0) =/= 0.U
   val s0_bad_if = RegInit(N)
-  pc := MuxCase(pc, Array(
+  pc := MuxCase(pc, Seq(
     io.ex_flush.valid -> io.ex_flush.bits.br_target,
     io.br_flush.valid -> io.br_flush.bits.br_target,
-    io.iaddr.req.fire() -> (pc + 4.U)))
+    io.iaddr.req.fire -> (pc + 4.U)))
   when (io.ex_flush.valid) {
     s0_bad_if := N
   } .elsewhen (io.iaddr.req.valid && pc(1, 0) =/= 0.U) {
@@ -135,16 +135,16 @@ class IFU extends Module {
 
   /* stage 2: blocking */
   val s1_in = WireInit(0.U.asTypeOf(new IMemPipeData))
-  s1_in.pc := RegEnable(next=pc, enable=io.iaddr.req.fire(), init=0.U.asTypeOf(pc))
+  s1_in.pc := RegEnable(pc, 0.U.asTypeOf(pc), io.iaddr.req.fire)
   s1_in.ex := io.iaddr.resp.bits.ex
 
   val s1_datas = Module(new IMemPipe(new IMemPipeData, conf.icache_stages))
   val s1_out = s1_datas.io.deq.bits
   val s1_ex_in = io.iaddr.resp.valid && s1_in.ex.et =/= ET_None
   val s1_out_has_ex = s1_out.bits.ex.et =/= ET_None
-  s1_datas.io.enq.valid := io.imem.req.fire() || s1_ex_in
+  s1_datas.io.enq.valid := io.imem.req.fire || s1_ex_in
   s1_datas.io.enq.bits := s1_in
-  s1_datas.io.deq.ready := io.imem.resp.fire() || s1_out_has_ex
+  s1_datas.io.deq.ready := io.imem.resp.fire || s1_out_has_ex
   s1_datas.io.br_flush <> io.br_flush
   s1_datas.io.ex_flush <> io.ex_flush
   s1_datas.io.can_log_now := io.can_log_now

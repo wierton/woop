@@ -25,7 +25,7 @@ class BRU extends Module {
   val Za = pc + (instr.imm << 2).asTypeOf(SInt(32.W)).asUInt + 4.U
   val JRa = op1
   /* br_info={33:jump, 32:wb, 31..0:target} */
-  val br_info = MuxLookup(io.fu_in.bits.ops.fu_op, 0.U, Array(
+  val br_info = MuxLookup(io.fu_in.bits.ops.fu_op, 0.U)(Seq(
     BR_EQ    -> Cat(op1 === op2, N, Ia),
     BR_NE    -> Cat(op1 =/= op2, N, Ia),
     BR_LEZ   -> Cat(op1.asSInt <= 0.S, N, Ia),

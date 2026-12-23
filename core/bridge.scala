@@ -30,7 +30,7 @@ class MemIO2AXI(dw:Int) extends Module {
   val aw_fire = RegInit(N)
   val w_fire = RegInit(N)
   val addr = io.in.req.bits.addr
-  val alen = Mux1H(Array(
+  val alen = Mux1H(Seq(
     (io.in.req.bits.len === ML_1) -> "b00".U,
     (io.in.req.bits.len === ML_2) -> "b01".U,
     (io.in.req.bits.len === ML_4) -> "b10".U))
@@ -47,7 +47,7 @@ class MemIO2AXI(dw:Int) extends Module {
   io.out.aw.region := 0.U
   io.out.aw.qos := 0.U
   io.out.aw.user := 0.U
-  when (is_req_wr && io.out.aw.fire() && !io.out.w.fire()) {
+  when (is_req_wr && io.out.aw.fire && !io.out.w.fire) {
     aw_fire := Y
   }
 
@@ -57,7 +57,7 @@ class MemIO2AXI(dw:Int) extends Module {
   io.out.w.strb := io.in.req.bits.strb
   io.out.w.last := Y
   io.out.w.user := 0.U
-  when (is_req_wr && !io.out.aw.fire() && io.out.w.fire()) {
+  when (is_req_wr && !io.out.aw.fire && io.out.w.fire) {
     w_fire := Y
   }
 
@@ -65,7 +65,7 @@ class MemIO2AXI(dw:Int) extends Module {
     (aw_fire && io.out.w.ready) ||
     (io.out.aw.ready && io.out.w.ready)
 
-  when (io.in.req.fire()) {
+  when (io.in.req.fire) {
     aw_fire := N
     w_fire := N
   }
@@ -102,7 +102,7 @@ class MemMux(name:String) extends Module {
 
   io.in.req.ready := Mux(io.in.req.bits.is_cached, io.cached.req.ready, io.uncached.req.ready)
   io.in.resp.valid := io.cached.resp.valid || io.uncached.resp.valid
-  io.in.resp.bits := Mux1H(Array(
+  io.in.resp.bits := Mux1H(Seq(
     io.cached.resp.valid -> io.cached.resp.bits,
     io.uncached.resp.valid -> io.uncached.resp.bits))
   assert (!io.cached.resp.valid || !io.uncached.resp.valid)
@@ -144,13 +144,13 @@ class CrossbarNx1(m:Int) extends Module {
   val q_data_sz = RegInit(~(0.U(log2Ceil(m+1).W)))
   val q_datas = Mem(conf.mio_cycles, UInt(m.W))
   val q_out = q_datas(q_data_sz)
-  when (io.out.req.fire()) {
+  when (io.out.req.fire) {
     for (i <- 1 until conf.mio_cycles) {
       q_datas(i) := q_datas(i - 1)
     }
     q_datas(0) := in_valids_1H
   }
-  q_data_sz := q_data_sz + io.out.req.fire() - io.out.resp.fire()
+  q_data_sz := q_data_sz + io.out.req.fire - io.out.resp.fire
 
   for (i <- 0 until m) {
     io.in(i).req.ready := io.out.req.ready && in_valids_1H(i)
@@ -190,16 +190,16 @@ class MemCrossbar(m:Int, nAddrSpace:Array[AddrSpace]) extends Module {
   val in_valids_1H = BitsOneWay(in_valids)
   val has_req = (in_valids_1H & in_readys).orR
 
-  val reqing = RegEnable(next=Y, enable=has_req, init=N)
+  val reqing = RegEnable(Y, N, has_req)
   val resping = RegInit(N)
   val working = reqing || resping
 
-  val cached_in_valids_1H = RegEnable(next=in_valids_1H, enable=has_req, init=0.U.asTypeOf(in_valids_1H))
-  val cached_in_req = RegEnable(next=Mux1H(for (i <- 0 until m) yield in_valids_1H(i) -> io.in(i).req.bits), enable=has_req, init=0.U.asTypeOf(new MemReq))
-  val cached_out_valids = RegEnable(next=Reverse(Cat(for (i <- 0 until n) yield
+  val cached_in_valids_1H = RegEnable(in_valids_1H, 0.U.asTypeOf(in_valids_1H), has_req)
+  val cached_in_req = RegEnable(Mux1H(for (i <- 0 until m) yield in_valids_1H(i) -> io.in(i).req.bits), 0.U.asTypeOf(new MemReq), has_req)
+  val cached_out_valids = RegEnable(Reverse(Cat(for (i <- 0 until n) yield
       nAddrSpace(i).st <= cached_in_req.addr &&
       cached_in_req.addr < nAddrSpace(i).ed
-    )), enable=has_req, init=0.U(n.W))
+    )), 0.U(n.W), has_req)
 
   val has_resp = Cat(for (i <- 0 until n) yield io.out(i).resp.valid).orR
 
@@ -209,16 +209,16 @@ class MemCrossbar(m:Int, nAddrSpace:Array[AddrSpace]) extends Module {
     io.in(i).resp.bits := Mux1H(for (i <- 0 until n) yield
       cached_out_valids(i) -> io.out(i).resp.bits)
 
-    when (io.in(i).resp.fire()) { resping := N }
+    when (io.in(i).resp.fire) { resping := N }
   }
 
-  val out_req_fire = for (i <- 0 until n) yield io.out(i).req.fire()
+  val out_req_fire = for (i <- 0 until n) yield io.out(i).req.fire
   assert (AtMost1H(out_req_fire:_*))
   for (i <- 0 until n) {
     io.out(i).resp.ready := resping
     io.out(i).req.valid := reqing && cached_out_valids(i)
     io.out(i).req.bits  := cached_in_req
-    when (io.out(i).req.fire()) {
+    when (io.out(i).req.fire) {
       reqing := N
       resping := Y
     }

@@ -1,7 +1,7 @@
 /target/
 /output/
 /build/
-/project/
+/project/*
 /serial
 *.str
 *.log

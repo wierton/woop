@@ -107,14 +107,14 @@ class TLB extends Module {
   def vaddr2paddr(name:String, vaddr:UInt, rwbit:UInt) = {
     val mmu_res = tlb_translate(name, vaddr, rwbit)
     val vid = vaddr(31, 29)
-    val paddr = Mux1H(Array(
+    val paddr = Mux1H(Seq(
       (vid === 4.U || vid === 5.U) -> ioremap(vaddr),
       (vid === 6.U) -> ioremap(mmu_res.paddr),
       (vid === 7.U) -> vaddr, // shit nscscc
       (vid(2) === 0.U) -> Mux(io.status.ERL,
         vaddr, ioremap(mmu_res.paddr)),
     ))
-    val et = Mux1H(Array(
+    val et = Mux1H(Seq(
       (vid === 4.U || vid === 5.U) -> ET_None,
       (vid === 6.U) -> mmu_res.ex.et,
       (vid(2) === 0.U) -> Mux(io.status.ERL, ET_None, mmu_res.ex.et),
@@ -142,12 +142,12 @@ class TLB extends Module {
 
   def process_request(name:String, rio:TLBTransaction, flush:Bool) = {
     /* handle memory translate request, a pipeline stage */
-    val tlbreq_in = RegEnable(rio.req.bits, enable=rio.req.fire(), init=0.U.asTypeOf(rio.req.bits))
+    val tlbreq_in = RegEnable(rio.req.bits, 0.U.asTypeOf(rio.req.bits), rio.req.fire)
     val tlbreq_valid = RegInit(N)
     val tlbreq_res = vaddr2paddr(name, tlbreq_in.vaddr, tlbreq_in.func)
     val addr_l2b = Mux(tlbreq_in.is_aligned,
       tlbreq_in.vaddr(1, 0), "b00".U(2.W))
-    val addr_has_ex = Mux1H(Array(
+    val addr_has_ex = Mux1H(Seq(
       (tlbreq_in.len === ML_1) -> N,
       (tlbreq_in.len === ML_2) -> (addr_l2b(0)),
       (tlbreq_in.len === ML_4) -> (addr_l2b =/= 0.U),
@@ -163,9 +163,9 @@ class TLB extends Module {
     rio.resp.bits.is_cached := is_cached(tlbreq_in.vaddr)
     rio.resp.bits.ex := Mux(addr_has_ex, addr_ex, tlbreq_res.ex)
 
-    when (flush || (!rio.req.fire() && rio.resp.fire())) {
+    when (flush || (!rio.req.fire && rio.resp.fire)) {
       tlbreq_valid := N
-    } .elsewhen (!flush && rio.req.fire()) {
+    } .elsewhen (!flush && rio.req.fire) {
       tlbreq_valid := Y
     }
 

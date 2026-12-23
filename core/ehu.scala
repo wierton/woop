@@ -18,7 +18,7 @@ class EHU extends Module {
   })
 
   val fu_valid = RegInit(N)
-  val fu_in = RegEnable(next=io.fu_in.bits, enable=io.fu_in.fire(), init=0.U.asTypeOf(io.fu_in.bits))
+  val fu_in = RegEnable(io.fu_in.bits, 0.U.asTypeOf(io.fu_in.bits), io.fu_in.fire)
   io.fu_in.ready := (!fu_valid || io.fu_out.ready) && !io.ex_flush.valid
 
   io.fu_out.valid := fu_valid
@@ -28,13 +28,13 @@ class EHU extends Module {
   io.fu_out.bits.wb.ip7 := io.cp0.ip7
 
   /* cp0 */
-  io.cp0.valid := io.fu_out.fire()
+  io.cp0.valid := io.fu_out.fire
   io.cp0.wb := io.fu_out.bits.wb
   io.cp0.ex := fu_in.ex
 
-  when (!io.fu_in.fire() && io.fu_out.fire()) {
+  when (!io.fu_in.fire && io.fu_out.fire) {
     fu_valid := N
-  } .elsewhen (io.fu_in.fire()) {
+  } .elsewhen (io.fu_in.fire) {
     fu_valid := Y
   }
 

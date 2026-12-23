@@ -1,7 +1,7 @@
 .PHONY: sim-% project update vivado bitstream clean
 
 ZB_OBJDIR := $(abspath $(CORE_OBJ_DIR))
-ZB_TOP_V  := $(ZB_OBJDIR)/src/zedboard_top.v
+ZB_TOP_V  := $(ZB_OBJDIR)/src/zedboard_top.sv
 ZB_XPR    := $(ZB_OBJDIR)/zedboard.xpr
 
 $(ZB_TOP_V): $(CORE_TOP_V)

@@ -24,14 +24,14 @@ class ISU extends Module {
 
   val instr = io.fu_in.bits.instr
   val instr_id = RegInit(0.U(conf.INSTR_ID_SZ.W))
-  when (io.fu_out.fire()) { instr_id := instr_id + 1.U }
+  when (io.fu_out.fire) { instr_id := instr_id + 1.U }
 
   /* rf io */
   io.rfio.rs_idx := instr.rs_idx
   io.rfio.rt_idx := instr.rt_idx
-  io.rfio.wen := io.fu_out.fire() && io.fu_in.bits.opd_sel =/= OPD_X
+  io.rfio.wen := io.fu_out.fire && io.fu_in.bits.opd_sel =/= OPD_X
   io.rfio.wid := instr_id
-  io.rfio.rd_idx := MuxLookup(io.fu_in.bits.opd_sel, 0.U, Array(
+  io.rfio.rd_idx := MuxLookup(io.fu_in.bits.opd_sel, 0.U)(Seq(
     OPD_RD -> instr.rd_idx,
     OPD_RT -> instr.rt_idx,
     OPD_31 -> 31.U))
@@ -54,13 +54,13 @@ class ISU extends Module {
   val rs_data = io.rfio.rs_data.bits
   val rt_data = io.rfio.rt_data.bits
 
-  val op1_data = Mux1H(Array(
+  val op1_data = Mux1H(Seq(
     (io.fu_in.bits.op1_sel === OP1_RS)  -> rs_data,
     (io.fu_in.bits.op1_sel === OP1_RT)  -> rt_data,
     (io.fu_in.bits.op1_sel === OP1_RSO) -> (rs_data + se_imm),
   )).asUInt
 
-  val op2_data = Mux1H(Array(
+  val op2_data = Mux1H(Seq(
     (io.fu_in.bits.op2_sel === OP2_RS)  -> rs_data,
     (io.fu_in.bits.op2_sel === OP2_RT)  -> rt_data,
     (io.fu_in.bits.op2_sel === OP2_IMI) -> se_imm,
@@ -73,12 +73,12 @@ class ISU extends Module {
   val is_delayslot = RegInit(N)
   val br_target = RegInit(0.U(32.W))
   val exu_wb = WireInit(0.U.asTypeOf(new WriteBackIO))
-  when (io.fu_out.fire() && io.fu_in.bits.fu_type === FU_BRU) {
+  when (io.fu_out.fire && io.fu_in.bits.fu_type === FU_BRU) {
     is_delayslot := Y
     br_target := Mux(io.br_flush.valid,
       io.br_flush.bits.br_target,
       io.fu_out.bits.wb.pc + 8.U)
-  } .elsewhen (io.fu_out.fire()) {  is_delayslot := N  }
+  } .elsewhen (io.fu_out.fire) {  is_delayslot := N  }
   exu_wb := 0.U.asTypeOf(new WriteBackIO)
   exu_wb.pc := io.fu_in.bits.pc
   exu_wb.instr := io.fu_in.bits.instr
@@ -103,7 +103,7 @@ class ISU extends Module {
   bru.io.fu_in.bits.wb := exu_wb
   bru.io.fu_in.bits.ops := io.fu_out.bits.ops
 
-  io.br_flush.valid := bru.io.fu_out.valid && io.fu_out.fire()
+  io.br_flush.valid := bru.io.fu_out.valid && io.fu_out.fire
   io.br_flush.bits.br_target := bru.io.fu_out.bits.br_target
 
   if (conf.log_ISU) {
