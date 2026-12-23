@@ -3,8 +3,9 @@
 # arg2 name eg. videotest microbench
 # arg3 objdir default: obj/name
 # arg4 env
+# arg5 optional build directory
 define test_template
-$(2)_APP := $(1)/build/$(2)
+$(2)_APP := $(or $(5),$(1)/build)/$(2)
 ifneq ($(3),)
 $(2)_OBJDIR := $(3)
 else
@@ -14,7 +15,7 @@ $(2)_DEPS != find $(1) -regex ".*.\(c\|h\|cc\|cpp\|S\)"
 
 .PHONY: compile-$(2) clean-$(2)
 
-$$($(2)_APP)-$(ARCH).%: $$($(2)_DEPS)
+$$($(2)_APP)-%.elf $$($(2)_APP)-%.bin $$($(2)_APP)-%.txt: $$($(2)_DEPS)
 	@make -s -C $(1) ARCH=$(ARCH) $(4)
 
 compile-$(2): $$($(2)_APP)-$(ARCH).elf \

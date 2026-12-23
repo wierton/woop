@@ -14,7 +14,15 @@ MIPS_TESTS != ls $(MIPS_TEST_HOME)
 CPUTESTS   != find $(AM_HOME)/tests/cputest -name "*.c"
 CPUTESTS   := $(basename $(notdir $(CPUTESTS)))
 
+# INPUT changes compiler flags. Keep each image and its objects together.
+MICROBENCH_DIR := $(AM_HOME)/apps/microbench
+MICROBENCH_BUILD := $(MICROBENCH_DIR)/build/$(INPUT)
+MICROBENCH_FLAGS := --eval="DST_DIR := $(MICROBENCH_BUILD)/obj" \
+                    --eval="BINARY := $(MICROBENCH_BUILD)/microbench-$(ARCH)"
+$(eval $(call test_template,$(MICROBENCH_DIR),microbench,,$(MICROBENCH_FLAGS),$(MICROBENCH_BUILD)))
+
 # AM apps
+AM_APPS := $(filter-out microbench,$(AM_APPS))
 $(foreach app,$(AM_APPS),$(eval $(call test_template,$(AM_HOME)/apps/$(app),$(app),)))
 
 # AM tests
