@@ -96,11 +96,14 @@ class EXU extends Module {
   /* lsu addr translation */
   val lsu_op = io.fu_in.bits.ops.fu_op.asTypeOf(new LSUOp)
   val lsu_ex = io.daddr.resp.bits.ex
-  io.daddr.req.valid := io.fu_in.fire &&
-    io.fu_in.bits.ops.fu_type === FU_LSU
+  // Hit-based CACHE operations use the same physical tags as ordinary loads.
+  val incoming = io.fu_in.bits.ops
+  val translateCache = incoming.fu_type === FU_PRU &&
+    incoming.fu_op === PRU_CACHE && incoming.op2(4)
+  io.daddr.req.valid := io.fu_in.fire && (incoming.fu_type === FU_LSU || translateCache)
   io.daddr.req.bits.vaddr := io.fu_in.bits.ops.op1
-  io.daddr.req.bits.func := lsu_op.func
-  io.daddr.req.bits.len := lsu_op.len
+  io.daddr.req.bits.func := Mux(translateCache, MX_RD, lsu_op.func)
+  io.daddr.req.bits.len := Mux(translateCache, ML_1, lsu_op.len)
   io.daddr.req.bits.is_aligned := lsu_op.align
   io.daddr.resp.ready := Y
 
@@ -152,6 +155,8 @@ class EXU extends Module {
 
   /* fu_out */
   val cacheOp = fu_type === FU_PRU && fu_op === PRU_CACHE
+  val cacheFault = cacheOp && op2(4) && lsu_ex.et =/= ET_None
+  when (cacheFault) { io.fu_out.bits.ex := lsu_ex }
   io.fu_out.valid := fu_valid && (!cacheOp || io.cacheControl.ready)
   io.fu_out.bits.wb := fu_in.wb
   val wb_info = MuxLookup(fu_type,
@@ -177,9 +182,9 @@ class EXU extends Module {
 
   /* cacheControl */
   val cache_control_op = fu_in.ops.op2(4, 2)
-  io.cacheControl.valid := fu_valid && io.fu_out.ready && cacheOp && !io.ex_flush.valid
+  io.cacheControl.valid := fu_valid && io.fu_out.ready && cacheOp && !cacheFault && !io.ex_flush.valid
   io.cacheControl.bits.op := cache_control_op
-  io.cacheControl.bits.addr := fu_in.ops.op1
+  io.cacheControl.bits.addr := Mux(op2(4), io.daddr.resp.bits.paddr, op1)
 
   /* tlbr */
   val tlbr_mask = io.tlb_rport.entry.pagemask.asTypeOf(UInt(32.W))

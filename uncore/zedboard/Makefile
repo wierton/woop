@@ -7,7 +7,6 @@ ZB_XPR    := $(ZB_OBJDIR)/zedboard.xpr
 $(ZB_TOP_V): $(CORE_TOP_V)
 	@mkdir -p $(@D)
 	@cp $< $@
-	@sed -i "s/_\(aw\|ar\|r\|w\|b\)_/_\1/g" $@
 
 $(ZB_XPR):
 	@rm -rf $(ZB_OBJDIR)

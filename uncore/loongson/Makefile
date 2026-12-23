@@ -32,7 +32,6 @@ $(TRAP_V) $(SIM_TOP_V):
 $(LS_TOP_V): $(CORE_TOP_V)
 	@mkdir -p $(@D)
 	@cp $< $@
-	@sed -i "s/_\(aw\|ar\|r\|w\|b\)_/_\1/g" $@
 
 $(LS_XPR): 
 	@rm -rf $(LS_PRJDIR)

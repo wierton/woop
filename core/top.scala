@@ -34,54 +34,38 @@ class Multiplier extends Module {
   io.data_dout := pipe.bits
 }
 
-// Both FPGA projects consume the same two AXI4 interfaces.
-class loongson_top extends Module {
+// Keep the memory boundary identical across FPGA and simulation builds.
+// Only the arithmetic IP and debug connections depend on the platform.
+abstract class ProcessorTop(sim: Boolean) extends Module {
   val io = IO(new Bundle {
     val imem = new AXI4IO(32)
     val dmem = new AXI4IO(32)
-    val divider = new DividerIO
-    val multiplier = new MultiplierIO
     val commit = new CommitIO
+    val divider = Option.when(!sim)(new DividerIO)
+    val multiplier = Option.when(!sim)(new MultiplierIO)
+    val can_log_now = Option.when(sim)(Input(Bool()))
+    val trace = Option.when(sim)(Valid(new StoreTrace))
+    val events = Option.when(sim)(Output(new CacheEvents))
   })
 
   val core = Module(new Core)
   val memory = Module(new MemoryHierarchy)
-  core.io.can_log_now := false.B
+  core.io.can_log_now := io.can_log_now.getOrElse(false.B)
   memory.io.fetch <> core.io.imem
   memory.io.data <> core.io.dmem
   memory.io.control <> core.io.cacheControl
   io.imem <> memory.io.imem
   io.dmem <> memory.io.dmem
-  core.io.divider <> io.divider
-  core.io.multiplier <> io.multiplier
+  core.io.divider <> io.divider.getOrElse(Module(new Divider).io)
+  core.io.multiplier <> io.multiplier.getOrElse(Module(new Multiplier).io)
   io.commit <> core.io.commit
+  io.trace.foreach(_ <> memory.io.trace)
+  io.events.foreach(_ := memory.io.events)
 }
 
-class zedboard_top extends loongson_top
-
-class verilator_top extends Module {
-  val io = IO(new Bundle {
-    val imem = new AXI4IO(32)
-    val dmem = new AXI4IO(32)
-    val commit = new CommitIO
-    val can_log_now = Input(Bool())
-    val trace = Valid(new StoreTrace)
-    val events = Output(new CacheEvents)
-  })
-  val core = Module(new Core)
-  val memory = Module(new MemoryHierarchy)
-  core.io.can_log_now := io.can_log_now
-  memory.io.fetch <> core.io.imem
-  memory.io.data <> core.io.dmem
-  memory.io.control <> core.io.cacheControl
-  io.imem <> memory.io.imem
-  io.dmem <> memory.io.dmem
-  core.io.divider <> Module(new Divider).io
-  core.io.multiplier <> Module(new Multiplier).io
-  io.commit <> core.io.commit
-  io.trace <> memory.io.trace
-  io.events := memory.io.events
-}
+class loongson_top extends ProcessorTop(false)
+class zedboard_top extends ProcessorTop(false)
+class verilator_top extends ProcessorTop(true)
 
 // Only the simulation harness contains DPI devices.
 class Device extends ExtModule {
@@ -97,23 +81,24 @@ class simulation_top extends Module {
     val can_log_now = Input(Bool())
   })
   val cpu = Module(new verilator_top)
-  cpu.io.can_log_now := io.can_log_now
+  cpu.io.can_log_now.get := io.can_log_now
   io.commit <> cpu.io.commit
-  io.trace <> cpu.io.trace
+  io.trace <> cpu.io.trace.get
   for (port <- Seq(cpu.io.imem, cpu.io.dmem)) {
     val device = Module(new Device)
     device.clock := clock
     device.reset := reset.asBool
     device.axi <> port
   }
-  val e = cpu.io.events
+  val e = cpu.io.events.get
   val counts = Seq(e.iHit, e.dHit, e.l2Hit, e.refill, e.writeback, e.bypass, e.store).map { event =>
     val count = RegInit(0.U(64.W))
     when (event) { count := count + 1.U }
     count
   }
-  when (io.can_log_now) {
-    printf("I=%d D=%d L2=%d refill=%d writeback=%d bypass=%d store=%d\n", counts: _*)
+  val aw = cpu.io.dmem.aw
+  when (aw.fire && aw.addr === "h10000000".U) {
+    printf("Cache hits I=%d D=%d L2=%d refill=%d writeback=%d bypass=%d store=%d\n", counts: _*)
   }
 }
 

@@ -12,10 +12,8 @@ object conf {
   val axi_data_width = 32
   val axi_id_width = 3
   val mio_cycles = 3
-  val icache_stages = 2
   val mul_stages = 7
   val div_stages = 45
-  val random_delay = true
   val INSTR_ID_SZ = 8
 
   val nICacheSets = 256
@@ -32,16 +30,9 @@ object conf {
   val tlbsz = (1 << TLB_BITS)
   val PABITS = 32
 
-  val log_Top = false
-  val log_MemMux = false
-  val log_IMemCistern = false
-  val log_CrossbarNx1 = false
   val log_Cistern = false
-  val log_SimICache = false
-  val log_DeviceAccessor = false
   val log_rf = false
   val log_IFU = false
-  val log_IMemPipe = false
   val log_IDU = false
   val log_BRU = false
   val log_ISU = false

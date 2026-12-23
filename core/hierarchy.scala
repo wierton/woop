@@ -42,14 +42,14 @@ class MemoryHierarchy extends Module {
 
   // Buffer the delay slot and its result independently. A stalled decode
   // stage must never block an older load or store from accessing L2.
-  val fetch = Queue(io.fetch.req, 1)
-  val iResult = Module(new Queue(new MemResp, 1))
+  val fetch = Queue(io.fetch.req, 1, flow = true)
+  val iResult = Module(new Queue(new MemResp, 1, flow = true))
   val dResult = Module(new Queue(new MemResp, 1))
   io.fetch.resp <> iResult.io.deq
   io.data.resp <> dResult.io.deq
   val wantI = fetch.valid && iResult.io.enq.ready
-  val wantD = io.data.req.valid && dResult.io.enq.ready
-  val takeD = wantD && (!wantI || !isData)
+  // An older data operation has priority. Never gate its ready on speculative fetch.
+  val takeD = io.data.req.valid && dResult.io.enq.ready
   io.control.ready := state === idle && !io.data.req.valid
   val control = io.control.fire
   fetch.ready := state === idle && wantI && !takeD && !control
@@ -57,6 +57,9 @@ class MemoryHierarchy extends Module {
   val accept = fetch.fire || io.data.req.fire
   val incoming = Mux(takeD, io.data.req.bits, fetch.bits)
   val addr = Mux(control, io.control.bits.addr, incoming.addr)
+  // ROM and device accesses cannot alias a cached line. Start the AXI
+  // transaction on acceptance instead of waiting for both cache stages.
+  val direct = accept && !inDDR(incoming.addr)
   when (accept || control) {
     req := incoming
     req.addr := addr
@@ -64,7 +67,7 @@ class MemoryHierarchy extends Module {
     isData := takeD
     maintenance := control
     byIndex := control && io.control.bits.op === 0.U
-    state := first
+    state := Mux(direct, waiting, first)
   }
 
   val l1Hit = Mux(isData, d.io.hit, i.io.hit)
@@ -78,7 +81,7 @@ class MemoryHierarchy extends Module {
 
   // Dirty victims always use the data port, even on an instruction miss.
   val writeback = state === spill || state === spilling
-  val useData = isData || writeback
+  val useData = Mux(direct, takeD, isData || writeback)
   val busReq = WireDefault(req)
   when (writeback) {
     busReq.addr := victimAddr
@@ -92,11 +95,11 @@ class MemoryHierarchy extends Module {
   io.imem <> iMaster.io.bus
   io.dmem <> dMaster.io.bus
   for (m <- Seq(iMaster, dMaster)) {
-    m.io.req := busReq
+    m.io.req := Mux(direct, incoming, busReq)
     m.io.burst := cached || writeback
     m.io.writeLine := victimLine
   }
-  val start = state === issue || state === spill
+  val start = direct || state === issue || state === spill
   iMaster.io.start := start && !useData
   dMaster.io.start := start && useData
   val done = iMaster.io.done || dMaster.io.done
@@ -111,8 +114,8 @@ class MemoryHierarchy extends Module {
 
   // L1 writes go through to L2. Invalidate instruction aliases on stores.
   // An uncached DDR access drains a matching dirty line before bypassing.
-  i.io.lookup := accept && (!takeD || incoming.func === MX_WR)
-  d.io.lookup := accept && takeD
+  i.io.lookup := accept && !direct && (!takeD || incoming.func === MX_WR)
+  d.io.lookup := accept && !direct && takeD
   l2.io.lookup := probeL2
   for (bank <- Seq(i, d, l2)) {
     bank.io.addr := Mux(state === idle, addr, req.addr)
@@ -121,15 +124,13 @@ class MemoryHierarchy extends Module {
     bank.io.writeDirty := false.B
     bank.io.clear := false.B
   }
-  for (bank <- Seq(i, d)) {
-    bank.io.clear := control
-    bank.io.writeWay := RegEnable(bank.io.way, state === first)
-  }
   i.io.drop := state === first && !maintenance && store && i.io.hit
   d.io.drop := state === first && !maintenance && !cached && d.io.hit
-  // Drop signals need the current lookup way, not the previous fill way.
-  when (i.io.drop) { i.io.writeWay := i.io.way }
-  when (d.io.drop) { d.io.writeWay := d.io.way }
+  for (bank <- Seq(i, d)) {
+    bank.io.clear := control
+    val selected = RegEnable(bank.io.way, state === first)
+    bank.io.writeWay := Mux(bank.io.drop, bank.io.way, selected)
+  }
   i.io.write := (fromL2 || refill) && !isData
   d.io.write := (fromL2 || refill) && isData
   l2.io.byIndex := byIndex
